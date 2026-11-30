@@ -104,7 +104,7 @@ export default {
       const name = safeName(url.searchParams.get('name') || request.headers.get('x-filename') || 'upload');
       const key = `inbox/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${name}`;
 
-      await env.INBOX.put(key, data, {
+      await env.BUCKET.put(key, data, {
         httpMetadata: { contentType: 'application/octet-stream' },
         customMetadata: { name, uploadedAt: new Date().toISOString() },
       });
@@ -125,7 +125,7 @@ export default {
       const answer = await readAnswer(env, key);
       if (answer) return json(answer);
 
-      const source = await env.INBOX.head(key);
+      const source = await env.BUCKET.head(key);
       if (!source) return json({ error: `no such job: ${key}` }, 404);
 
       return json({ ok: true, key, status: 'queued', note: 'the consumer has not written a result yet' }, 202);

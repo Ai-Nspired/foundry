@@ -29,7 +29,7 @@ export function nameOf(key) {
 }
 
 export async function surveyObject(env, key) {
-  const object = await env.INBOX.get(key);
+  const object = await env.BUCKET.get(key);
   if (!object) throw new Error(`object not found: ${key}`);
 
   const data = await object.arrayBuffer();
@@ -75,7 +75,7 @@ export async function processKey(env, key) {
       report,
     };
 
-    await env.INBOX.put(answerKey(key), JSON.stringify(answer), {
+    await env.BUCKET.put(answerKey(key), JSON.stringify(answer), {
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
     });
 
@@ -88,7 +88,7 @@ export async function processKey(env, key) {
       ms: Date.now() - started,
       error: String((error && error.message) || error),
     };
-    await env.INBOX.put(answerKey(key), JSON.stringify(answer), {
+    await env.BUCKET.put(answerKey(key), JSON.stringify(answer), {
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
     });
     throw error;
@@ -96,7 +96,7 @@ export async function processKey(env, key) {
 }
 
 export async function readAnswer(env, key) {
-  const object = await env.INBOX.get(answerKey(key));
+  const object = await env.BUCKET.get(answerKey(key));
   if (!object) return null;
   return JSON.parse(await object.text());
 }
