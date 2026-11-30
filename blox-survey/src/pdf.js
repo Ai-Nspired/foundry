@@ -13,7 +13,9 @@ let libBase = null;
 
 // vendorBase exists so a test harness can point at its own copy (Node resolves the
 // worker relative to pdf.min.mjs and needs the unminified name beside it).
-async function pdfjs(vendorBase = VENDOR) {
+async function pdfjs(vendorBase = VENDOR, injected = null) {
+  // A host without a runtime import (Cloudflare Workers) passes its own copy.
+  if (injected) return injected;
   const key = vendorBase.href;
   if (libPromise && libBase === key) return libPromise;
   libBase = key;
@@ -45,8 +47,8 @@ function joinItems(items) {
   return out;
 }
 
-export async function extractPdf(data, { vendorBase } = {}) {
-  const lib = await pdfjs(vendorBase);
+export async function extractPdf(data, { vendorBase, lib: injected } = {}) {
+  const lib = await pdfjs(vendorBase, injected);
   const doc = await lib.getDocument({
     data: new Uint8Array(data),
     isEvalSupported: false,
@@ -81,11 +83,11 @@ function pageAt(pages, offset) {
   return pages.length ? pages[pages.length - 1].index : null;
 }
 
-export async function surveyPdf(data, { path = '', taxonomy, grammar, vendorBase } = {}) {
+export async function surveyPdf(data, { path = '', taxonomy, grammar, vendorBase, lib } = {}) {
   // Read the size before extraction: pdf.js transfers the buffer to its worker, which
   // detaches it, so byteLength is 0 by the time the report is assembled.
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
-  const { text, pages, pageCount } = await extractPdf(data, { vendorBase });
+  const { text, pages, pageCount } = await extractPdf(data, { vendorBase, lib });
 
   const report = survey(text, { language: 'text', path, taxonomy, grammar });
 

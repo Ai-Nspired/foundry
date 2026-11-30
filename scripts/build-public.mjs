@@ -14,7 +14,9 @@ const OUT = join(ROOT, 'public');
 
 const FILES = ['index.html', 'code-blox.html', 'code-blox-js.html', 'LICENSE'];
 const DIRS = ['blox-survey'];
-const EXCLUDE = new Set(['blox-survey/cli.js']);
+// cli.js and the API worker are server/host code: they are bundled into the Worker by
+// Wrangler, not published as files.
+const EXCLUDE = new Set(['blox-survey/cli.js', 'blox-survey/worker']);
 
 await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT, { recursive: true });
