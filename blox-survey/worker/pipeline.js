@@ -11,6 +11,7 @@
 import { survey } from '../src/survey.js';
 import { scanPages } from '../src/ocr-gate.js';
 import { surveyPdf, looksLikePdf } from '../src/pdf.js';
+import { surveyDocx, looksLikeDocx } from '../src/docx.js';
 import taxonomy from '../src/taxonomy.json';
 import grammar from '../src/grammar.json';
 
@@ -42,7 +43,9 @@ export async function surveyObject(env, key) {
 
   const report = looksLikePdf(data, name)
     ? await surveyPdf(data, { path: name, taxonomy, grammar })
-    : survey(new TextDecoder('utf-8').decode(data), { path: name, taxonomy, grammar });
+    : looksLikeDocx(data, name)
+      ? await surveyDocx(data, { path: name, taxonomy, grammar })
+      : survey(new TextDecoder('utf-8').decode(data), { path: name, taxonomy, grammar });
 
   return { report, bytes };
 }

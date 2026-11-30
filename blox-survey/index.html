@@ -211,6 +211,7 @@
   <script type="module">
 import { survey, VERSION } from './src/survey.js';
 import { surveyPdf, looksLikePdf } from './src/pdf.js';
+import { surveyDocx, looksLikeDocx } from './src/docx.js';
 import { scanPages } from './src/ocr-gate.js';
 
 const $ = (id) => document.getElementById(id);
@@ -274,7 +275,9 @@ async function ingest(files) {
     try {
       const buffer = await f.arrayBuffer();
       if (looksLikePdf(buffer, f.name)) {
-        await addPdf(f.name, buffer);
+        await addBinary(f.name, buffer, 'pdf', surveyPdf);
+      } else if (looksLikeDocx(buffer, f.name)) {
+        await addBinary(f.name, buffer, 'docx', surveyDocx);
       } else {
         add(f.name, new TextDecoder('utf-8').decode(buffer));
       }
@@ -284,24 +287,24 @@ async function ingest(files) {
   }
 }
 
-// PDF: extract the text layer, then survey it. This is the only path that touches a
-// binary, and the bytes never leave the tab.
-async function addPdf(name, buffer) {
-  const entry = { name, text: '', report: null, pending: true };
+// PDF and Word: extract the text layer, then survey it. These are the only paths that
+// touch a binary, and the bytes never leave the tab.
+async function addBinary(name, buffer, kind, runner) {
+  const entry = { name, text: '', report: null, pending: true, kind };
   specimens.unshift(entry);
   selected = 0;
   renderList();
   render();
 
   try {
-    entry.report = await surveyPdf(buffer, { path: name, taxonomy, grammar });
+    entry.report = await runner(buffer, { path: name, taxonomy, grammar });
   } catch (e) {
     entry.report = {
-      path: name, language: 'pdf', bytes: buffer.byteLength, ranges: 0,
+      path: name, language: kind, bytes: buffer.byteLength, ranges: 0,
       coverage: { claimed: 0, unclaimed: 0, trivia: 0, pct: 0 },
       kinds: {}, kindBytes: {}, anonymous: [], anonymousCount: 0, rangeList: [],
       selftest: { pass: false, drift: 0, inputHash: '-', outputHash: '-' },
-      complete: false, error: `PDF extraction failed: ${e.message}`,
+      complete: false, error: `${kind} extraction failed: ${e.message}`,
     };
   }
 
@@ -362,8 +365,8 @@ function render() {
   const r = s.report;
 
   if (s.pending) {
-    $('pathLabel').textContent = 'pdf · extracting text layer';
-    out.innerHTML = '<p class="empty">Reading the PDF text layer…</p>';
+    $('pathLabel').textContent = `${s.kind ?? 'file'} · extracting text layer`;
+    out.innerHTML = `<p class="empty">Reading the ${s.kind === 'docx' ? 'Word document' : 'PDF text layer'}…</p>`;
     return;
   }
 
@@ -381,6 +384,7 @@ function render() {
     <div class="metric"><div class="k">coverage</div><div class="v">${r.coverage.pct}<small>%</small></div></div>
     ${r.pdf ? `<div class="metric"><div class="k">pages</div><div class="v">${num(r.pdf.pageCount)}</div></div>` : ''}
     ${r.csv ? `<div class="metric"><div class="k">rows</div><div class="v">${num(r.csv.rows)}</div></div>` : ''}
+    ${r.docx ? `<div class="metric"><div class="k">paragraphs</div><div class="v">${num(r.docx.kept)}</div></div>` : ''}
     ${r.pdf ? `<div class="metric"><div class="k">ocr</div><div class="v ${gate.ocr.length ? '' : 'pass'}">${gate.ocr.length ? esc(gate.ocr.join(', ')) : 'none'}</div></div>` : ''}
     <div class="metric"><div class="k">round-trip</div><div class="v ${r.selftest?.pass ? 'pass' : 'fail'}">${r.selftest?.pass ? 'PASS' : 'FAIL'}</div></div>
   </div>`);
@@ -422,6 +426,16 @@ function render() {
           }${gate.weak.length ? `${gate.weak.length} page(s) fell under ${gate.minPageChars} non-whitespace characters (${gate.weak.join(', ')}). ` : ''
           }These are the only pages an OCR pass would read.</div>`
         : '<div class="callout" style="margin-top:10px"><strong>every page has a text layer</strong>nothing here needs OCR.</div>'}
+    </div>`);
+  }
+
+  if (r.docx) {
+    const d = r.docx;
+    parts.push(`<div class="sect"><h3>paragraphs <em>— ${num(d.kept)} of ${num(d.paragraphs)} · ${num(d.headings)} heading(s) · ${num(d.lists)} list item(s) · ${num(d.tables)} table(s) · ${num(d.extractedChars)} chars extracted</em></h3>
+      <table><tr><th>¶</th><th>chars</th><th>style</th><th>text begins</th></tr>${
+        d.records.map((p) => `<tr><td class="n">${p.index}</td><td class="n">${num(p.chars)}</td><td class="n">${esc(p.level != null ? 'Heading' + p.level : (p.style ?? (p.list ? 'list' : '—')))}</td><td class="h">${esc(p.head) || '—'}</td></tr>`).join('')
+      }</table>
+      ${d.paragraphs > d.kept ? `<p class="h">${num(d.paragraphs - d.kept)} empty paragraph(s) carry no range.</p>` : ''}
     </div>`);
   }
 

@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { survey, VERSION } from './src/survey.js';
 import { surveyPdf, looksLikePdf } from './src/pdf.js';
+import { surveyDocx, looksLikeDocx } from './src/docx.js';
 import { scanPages } from './src/ocr-gate.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
@@ -27,6 +28,8 @@ for (const file of files) {
   const bytes = readFileSync(file);
   if (looksLikePdf(bytes, file)) {
     reports.push(await surveyPdf(bytes, { path: file, taxonomy, grammar }));
+  } else if (looksLikeDocx(bytes, file)) {
+    reports.push(await surveyDocx(bytes, { path: file, taxonomy, grammar }));
   } else {
     reports.push(survey(bytes.toString('utf8'), { path: file, taxonomy, grammar }));
   }
@@ -48,6 +51,10 @@ for (const r of reports) {
   console.log('');
   console.log(`${r.path}   ${r.language}   ${num(r.bytes)} B   ${num(r.ranges)} ranges`);
 
+  if (r.looks) {
+    console.log(`  looks like ${r.looks}: no grammar claimed, surveyed as text`);
+  }
+
   if (r.parseError) {
     console.log(`  PARSE FAILED  ${r.parseError.message}`);
     if (r.parseError.line != null) {
@@ -61,6 +68,10 @@ for (const r of reports) {
     const gate = scanPages(r);
     console.log(`  pdf: ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted`);
     console.log(`  ocr: ${gate.status}${gate.ocr.length ? ` · page(s) ${gate.ocr.join(', ')} — empty ${gate.empty.join(', ') || 'none'}, weak ${gate.weak.join(', ') || 'none'}` : ''}`);
+  }
+  if (r.docx) {
+    const d = r.docx;
+    console.log(`  docx: ${d.kept} of ${d.paragraphs} paragraph(s) · ${d.headings} heading(s) · ${d.lists} list item(s) · ${d.tables} table(s) · ${num(d.extractedChars)} chars extracted`);
   }
   if (r.csv) {
     const c = r.csv;

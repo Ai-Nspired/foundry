@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "note": "Data, not code. A block kind is a claim about a node. Coverage rises by editing this file, never by touching the engine.",
   "languages": {
     "js": {
@@ -78,6 +78,14 @@
       "kinds": [
         { "kind": "csv.header", "node": "header", "group": "structure" },
         { "kind": "csv.row", "node": "row", "group": "record" }
+      ]
+    },
+    "docx": {
+      "note": "A paragraph is the unit, the way a page is the unit of a PDF. The style in the document decides the kind.",
+      "kinds": [
+        { "kind": "docx.heading", "node": "block", "group": "structure" },
+        { "kind": "docx.paragraph", "node": "block", "group": "content" },
+        { "kind": "docx.list", "node": "block", "group": "content" }
       ]
     },
     "text": {

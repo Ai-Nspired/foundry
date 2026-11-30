@@ -9,6 +9,7 @@
 
 import { survey, VERSION } from '../src/survey.js';
 import { surveyPdf, looksLikePdf } from '../src/pdf.js';
+import { surveyDocx, looksLikeDocx } from '../src/docx.js';
 import { processKey, readAnswer, isJob } from './pipeline.js';
 import { scanPages } from '../src/ocr-gate.js';
 import taxonomy from '../src/taxonomy.json';
@@ -155,7 +156,9 @@ export default {
     try {
       const report = looksLikePdf(data, name)
         ? await surveyPdf(data, { path: name, taxonomy, grammar })
-        : survey(new TextDecoder('utf-8').decode(data), { path: name, taxonomy, grammar });
+        : looksLikeDocx(data, name)
+          ? await surveyDocx(data, { path: name, taxonomy, grammar })
+          : survey(new TextDecoder('utf-8').decode(data), { path: name, taxonomy, grammar });
 
       // Same gate as the queue consumer, so a file surveyed through this door reports the
       // same status, the same pages, and the same OCR decision as one sent through R2.

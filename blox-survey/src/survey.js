@@ -34,6 +34,38 @@ const DIALECT_NOTES = {
   cts: 'TypeScript is not a grammar we claim yet, so it is surveyed as text.',
 };
 
+// A table that was pasted without a filename still splits the same way on every line,
+// which is the one signal a CSV gives that prose or code does not.
+function sniffCsv(source) {
+  const lines = source.slice(0, 4096).split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim());
+  if (lines.length < 2) return null;
+
+  for (const d of [',', '\t', ';', '|']) {
+    const counts = lines.slice(0, 12).map((l) => l.split(d).length - 1);
+    if (counts[0] >= 1 && counts.every((c) => c === counts[0])) return d;
+  }
+  return null;
+}
+
+// Languages we do not claim a grammar for are still worth naming, so the report says what
+// it is looking at instead of calling every unclaimed file "text".
+export function looksLikeFamily(source) {
+  const s = source.slice(0, 8192);
+
+  if (/^\s*(?:def|class)\s+\w+\s*[(:]/m.test(s) && /:\s*(?:\n|$)/.test(s)) return 'python';
+  if (/\bfn\s+\w+\s*[(<]|\blet\s+mut\s+\w+|\bimpl\s+\w+/.test(s)) return 'rust';
+  if (/\bpackage\s+\w+\s*\n|\bfunc\s+\w+\s*\(.*\)\s*\w*\s*\{/.test(s) && /fmt\.|:=/.test(s)) return 'go';
+  if (/\b(?:select|insert\s+into|create\s+table|update\s+\w+\s+set|delete\s+from)\b/i.test(s)) return 'sql';
+  if (/^%YAML|^---\s*$/m.test(s) || /^[\w.-]+:\s*(?:\n\s+|\S)/m.test(s)) return 'yaml';
+  if (/^\s*\[[\w.-]+\]\s*$/m.test(s)) return 'toml';
+  if (/^\s*<\?xml/i.test(s)) return 'xml';
+  if (/\bpackage\s+[\w.]+;|public\s+(?:final\s+)?class\s+\w+/.test(s)) return 'java';
+  if (/^\s*<\?(?:php|=)/.test(s) || /\$\w+\s*=\s*/.test(s) && /;\s*\n/.test(s)) return 'php';
+  if (/^\s*(?:def|class)\s+\w+|\bend\b\s*$/m.test(s) && /\sdo\s*\|/.test(s)) return 'ruby';
+
+  return null;
+}
+
 export function detectLanguage(source, path = '') {
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
 
@@ -44,12 +76,18 @@ export function detectLanguage(source, path = '') {
 
   const head = source.slice(0, 512).trim().toLowerCase();
   if (head.startsWith('<!doctype') || head.startsWith('<html')) return 'html';
+  // A fragment pasted out of a page has no doctype, so a tag is the evidence instead.
+  if (/^</.test(head) && /<\/[a-z][a-z0-9-]*>|<[a-z][a-z0-9-]*\s+[^>]*>|<[a-z][a-z0-9-]*\/>/.test(head)) return 'html';
   if (/^[{[]/.test(head) && /"[^"]*"\s*:/.test(source.slice(0, 2048))) return 'json';
   if (/^#{1,6}\s+\S/m.test(source.slice(0, 2048))) return 'md';
   if (/^[@.:#a-z][^{};]*\{/i.test(source.slice(0, 512)) && !/=>|\bfunction\b|\bconst\b|\blet\b/.test(source.slice(0, 512))) {
     return 'css';
   }
+  // A recognisable other language must not be claimed as JavaScript just because it
+  // contains the word "class". Name it, survey it as text, and say so in the report.
+  if (looksLikeFamily(source)) return 'text';
   if (/\b(import|export|const|let|var|function|class|async|await)\b|=>/.test(source.slice(0, 4096))) return 'js';
+  if (sniffCsv(source)) return 'csv';
   return 'text';
 }
 
@@ -67,7 +105,7 @@ function looksBinary(source) {
   return sample.length > 0 && control / sample.length > 0.02;
 }
 
-export function survey(source, { language, path = '', taxonomy, grammar } = {}) {
+export function survey(source, { language, path = '', taxonomy, grammar, hints } = {}) {
   if (looksBinary(source)) {
     const report = finish(source, 'binary', path, [], {
       binary: true,
@@ -87,11 +125,22 @@ export function survey(source, { language, path = '', taxonomy, grammar } = {}) 
   else if (lang === 'md') report = surveyMarkdown(source, taxonomy, path);
   else if (lang === 'json') report = surveyJson(source, taxonomy, path);
   else if (lang === 'csv') report = surveyCsv(source, taxonomy, path);
-  else report = surveyText(source, taxonomy, path);
+  else report = surveyText(source, taxonomy, path, hints);
 
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
   if (lang === 'text' && ext && DIALECT_NOTES[ext.toLowerCase()]) {
     report.note = DIALECT_NOTES[ext.toLowerCase()];
+  }
+
+  // No extension and no grammar: name the shape it looks like, without pretending to
+  // understand it. A pasted Python file should read as Python in the report, even though
+  // every range in it is still a text block.
+  if (lang === 'text') {
+    const family = looksLikeFamily(source);
+    if (family) {
+      report.looks = family;
+      report.note = `Looks like ${family}: no grammar is claimed for it, so it is surveyed as text. Ranges are exact; structure is not claimed.`;
+    }
   }
 
   report.version = VERSION;
@@ -461,18 +510,23 @@ function rowAt(records, offset) {
   return records.length ? records[records.length - 1].index : null;
 }
 
-function surveyText(source, tax, path) {
+function surveyText(source, tax, path, hints = null) {
   const parsed = parseText(source);
   const spec = (tax?.languages?.text?.kinds ?? []).find((k) => k.node === 'block');
 
-  const ranges = parsed.nodes.map((node) => ({
-    start: node.start,
-    end: node.end,
-    type: node.type,
-    kind: spec?.kind ?? 'text.block',
-    group: spec?.group ?? 'content',
-    name: null,
-  }));
+  const ranges = parsed.nodes.map((node, i) => {
+    // A caller that recovered structure (a .docx paragraph, say) passes the kind for each
+    // block, so the range is classified instead of anonymous.
+    const hint = hints?.[i] ?? null;
+    return {
+      start: node.start,
+      end: node.end,
+      type: node.type,
+      kind: hint?.kind ?? spec?.kind ?? 'text.block',
+      group: hint?.group ?? spec?.group ?? 'content',
+      name: hint?.name ?? null,
+    };
+  });
 
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
 
