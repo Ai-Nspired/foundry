@@ -6,7 +6,7 @@
 // fail open — a new file stays unpublished until it is named here.
 
 import { cp, mkdir, rm, readdir, stat } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -30,6 +30,23 @@ for (const dir of DIRS) {
     recursive: true,
     filter: (src) => !EXCLUDE.has(relative(ROOT, src)),
   });
+}
+
+// OCR runs in the tab, so Tesseract's worker, its WASM core and the English data are
+// served from this origin. A CDN would mean a third party seeing every visitor who
+// reads a scan, which defeats the point.
+const VENDOR = [
+  ['node_modules/tesseract.js/dist/tesseract.esm.min.js', 'blox-survey/vendor/tesseract/tesseract.esm.min.js'],
+  ['node_modules/tesseract.js/dist/worker.min.js', 'blox-survey/vendor/tesseract/worker.min.js'],
+  ['node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js', 'blox-survey/vendor/tesseract/core/tesseract-core-simd-lstm.wasm.js'],
+  ['node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js', 'blox-survey/vendor/tesseract/core/tesseract-core-lstm.wasm.js'],
+  ['node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'blox-survey/vendor/tesseract/lang/eng.traineddata.gz'],
+];
+
+for (const [from, to] of VENDOR) {
+  const target = join(OUT, to);
+  await mkdir(dirname(target), { recursive: true });
+  await cp(join(ROOT, from), target);
 }
 
 async function walk(dir) {

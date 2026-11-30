@@ -43,6 +43,10 @@ export async function surveyPdf(data, { path = '', taxonomy, grammar } = {}) {
     report.rangeList = report.rangeList.map((range) => ({ ...range, page: pageAt(pages, range.start) }));
   }
 
+  // The extracted text is kept off the report itself (non-enumerable, so it never reaches
+  // JSON): OCR needs it to replace one page without re-parsing the whole file.
+  Object.defineProperty(report, 'text', { value: text, enumerable: false, configurable: true });
+
   report.note =
     `PDF text layer: ${pageCount} page(s), ${text.length} chars. Every range is cited against the extracted text, ` +
     `so page N, offset M points back at the source.`;

@@ -12,6 +12,33 @@ function clean(text) {
     .replace(/\n{3,}/g, '\n\n');
 }
 
+// One page text per page, joined the way a reader sees them: a blank line between pages,
+// which is what makes the text lexer produce exactly one range per page.
+export function joinPages(pageTexts) {
+  const pages = [];
+  let text = '';
+
+  pageTexts.forEach((raw, i) => {
+    const pageText = clean(raw);
+    const start = text.length;
+    text += pageText;
+
+    pages.push({
+      index: i + 1,
+      start,
+      end: text.length,
+      chars: pageText.length,
+      // The OCR gate reads this: a scanned page can still yield a stray digit.
+      nonSpace: pageText.replace(/\s+/g, '').length,
+      head: pageText.replace(/\s+/g, ' ').trim().slice(0, 90),
+    });
+
+    if (i < pageTexts.length - 1) text += '\n\n';
+  });
+
+  return { text, pages, pageCount: pageTexts.length };
+}
+
 export async function extractWithUnpdf(data) {
   // unpdf wants a plain Uint8Array: a Node Buffer is one by prototype but not by its own
   // check, and a detached ArrayBuffer has no length. Copy into a clean view.
@@ -22,26 +49,8 @@ export async function extractWithUnpdf(data) {
   const pdf = await getDocumentProxy(bytes);
   const { totalPages, text } = await extractText(pdf, { mergePages: false });
 
-  const pages = [];
-  let joined = '';
+  const pageTexts = [];
+  for (let i = 0; i < totalPages; i += 1) pageTexts.push(text[i]);
 
-  for (let i = 0; i < totalPages; i += 1) {
-    const pageText = clean(text[i]);
-    const start = joined.length;
-    joined += pageText;
-
-    pages.push({
-      index: i + 1,
-      start,
-      end: joined.length,
-      chars: pageText.length,
-      // The OCR gate reads this: a scanned page can still yield a stray digit.
-      nonSpace: pageText.replace(/\s+/g, '').length,
-      head: pageText.replace(/\s+/g, ' ').trim().slice(0, 90),
-    });
-
-    if (i < totalPages - 1) joined += '\n\n';
-  }
-
-  return { text: joined, pages, pageCount: totalPages };
+  return joinPages(pageTexts);
 }

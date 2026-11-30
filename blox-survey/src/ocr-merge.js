@@ -1,0 +1,49 @@
+// Putting OCR text back into a PDF report, with no engine involved.
+//
+// Kept apart from src/ocr.js on purpose: that module can only run in a browser (it needs a
+// canvas to rasterise a page), while this one is pure and can be tested anywhere. The
+// report it returns has exactly the shape the text-layer path produces, so nothing
+// downstream has to know a page was read by OCR.
+
+import { survey } from './survey.js';
+import { joinPages } from './extract.js';
+import { unitOf } from './tree.js';
+
+function pageAt(pages, offset) {
+  for (const page of pages) if (offset >= page.start && offset <= page.end) return page.index;
+  return pages.length ? pages[pages.length - 1].index : null;
+}
+
+export function mergeOcrText(report, texts, { path = '', taxonomy, grammar } = {}) {
+  if (!report?.pdf || !report?.text) throw new Error('no extracted text to replace: survey the PDF first');
+
+  const pageTexts = report.pdf.pages.map((page) => report.text.slice(page.start, page.end));
+  for (const [pageNumber, text] of texts) {
+    if (pageNumber >= 1 && pageNumber <= pageTexts.length) pageTexts[pageNumber - 1] = text;
+  }
+
+  const { text, pages } = joinPages(pageTexts);
+  const next = survey(text, { language: 'text', path, taxonomy, grammar });
+
+  const ocrPages = [...texts.keys()].filter((n) => n >= 1 && n <= pages.length).sort((a, b) => a - b);
+  const unit = unitOf('pdf');
+  for (const record of next.records ?? []) record.unit = unit;
+
+  next.language = 'pdf';
+  next.pdf = {
+    ...report.pdf,
+    pages,
+    extractedChars: text.length,
+    emptyPages: pages.filter((page) => page.chars === 0).map((page) => page.index),
+    ocrPages,
+    ocrSource: 'tesseract-wasm, on this device',
+  };
+  next.rangeList = (next.rangeList ?? []).map((range) => ({ ...range, page: pageAt(pages, range.start) }));
+  if (next.tree) next.tree.unit = unit;
+
+  next.note =
+    `${pages.length} page(s), ${text.length} chars. Page(s) ${ocrPages.join(', ')} had no usable text layer ` +
+    `and were read by OCR — Tesseract in this browser, on this device. The file was not uploaded anywhere.`;
+
+  return next;
+}
