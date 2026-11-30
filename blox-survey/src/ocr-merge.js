@@ -8,6 +8,7 @@
 import { survey } from './survey.js';
 import { joinPages } from './extract.js';
 import { unitOf } from './tree.js';
+import { MIN_OCR_CONFIDENCE } from './ocr-gate.js';
 
 function pageAt(pages, offset) {
   for (const page of pages) if (offset >= page.start && offset <= page.end) return page.index;
@@ -20,8 +21,16 @@ export function mergeOcrText(report, texts, { path = '', taxonomy, grammar } = {
   if (!report?.pdf || typeof report?.text !== 'string') throw new Error('no extracted text to replace: survey the PDF first');
 
   const pageTexts = report.pdf.pages.map((page) => report.text.slice(page.start, page.end));
-  for (const [pageNumber, text] of texts) {
-    if (pageNumber >= 1 && pageNumber <= pageTexts.length) pageTexts[pageNumber - 1] = text;
+  const confidence = new Map();
+
+  // A caller may send text alone or text with the engine's confidence. Both are accepted:
+  // the text is what changes, the confidence is what decides whether to trust it.
+  for (const [pageNumber, value] of texts) {
+    if (pageNumber < 1 || pageNumber > pageTexts.length) continue;
+    const text = typeof value === 'string' ? value : value?.text ?? '';
+    pageTexts[pageNumber - 1] = text;
+    const score = typeof value === 'object' && value ? value.confidence : null;
+    if (Number.isFinite(score)) confidence.set(pageNumber, score);
   }
 
   const { text, pages } = joinPages(pageTexts);
@@ -30,6 +39,7 @@ export function mergeOcrText(report, texts, { path = '', taxonomy, grammar } = {
     const before = report.pdf.pages.find((candidate) => candidate.index === page.index);
     page.columns = before?.columns ?? null;
     page.columnConfidence = before?.columnConfidence ?? null;
+    page.ocrConfidence = confidence.has(page.index) ? Number(confidence.get(page.index).toFixed(1)) : null;
   }
   const next = survey(text, { language: 'text', path, taxonomy, grammar });
 
@@ -46,6 +56,18 @@ export function mergeOcrText(report, texts, { path = '', taxonomy, grammar } = {
     ocrPages,
     ocrSource: 'tesseract-wasm, on this device',
   };
+  const scores = [...confidence.entries()]
+    .filter(([page]) => pages.some((candidate) => candidate.index === page))
+    .map(([page, score]) => ({ page, confidence: Number(score.toFixed(1)) }))
+    .sort((a, b) => a.page - b.page);
+
+  next.pdf.ocrConfidence = {
+    perPage: scores,
+    mean: scores.length ? Number((scores.reduce((sum, entry) => sum + entry.confidence, 0) / scores.length).toFixed(1)) : null,
+    lowPages: scores.filter((entry) => entry.confidence < MIN_OCR_CONFIDENCE).map((entry) => entry.page),
+    minConfidence: MIN_OCR_CONFIDENCE,
+  };
+
   next.rangeList = (next.rangeList ?? []).map((range) => ({ ...range, page: pageAt(pages, range.start) }));
   if (next.tree) next.tree.unit = unit;
 

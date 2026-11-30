@@ -31,6 +31,27 @@ function corePath() {
   return new URL(`core/tesseract-core${simd ? '-simd' : ''}-lstm.wasm.js`, VENDOR).href;
 }
 
+// Tesseract's own mean for the page. When it is absent, the words are averaged instead —
+// the number is what decides whether the page is trusted, so it is worth computing twice.
+function pageConfidence(result) {
+  if (Number.isFinite(result?.confidence) && result.confidence > 0) return result.confidence;
+  let sum = 0;
+  let count = 0;
+  for (const block of result?.blocks ?? []) {
+    for (const paragraph of block.paragraphs ?? []) {
+      for (const line of paragraph.lines ?? []) {
+        for (const word of line.words ?? []) {
+          if (Number.isFinite(word.confidence)) {
+            sum += word.confidence;
+            count += 1;
+          }
+        }
+      }
+    }
+  }
+  return count ? sum / count : null;
+}
+
 // Render just the pages that need it and read them on this device.
 export async function readPages(buffer, pages, { onProgress } = {}) {
   const data = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
@@ -50,8 +71,8 @@ export async function readPages(buffer, pages, { onProgress } = {}) {
       onProgress?.({ status: `rendering page ${pageNumber}`, progress: 0 });
       const image = await renderPageAsImage(pdf, pageNumber, { scale: 2.5, toDataURL: true });
       onProgress?.({ status: `reading page ${pageNumber}`, progress: 0 });
-      const { data: result } = await worker.recognize(image);
-      texts.set(pageNumber, result.text ?? '');
+      const { data: result } = await worker.recognize(image, {}, { text: true, blocks: true });
+      texts.set(pageNumber, { text: result.text ?? '', confidence: pageConfidence(result) });
     }
   } finally {
     await worker.terminate();

@@ -52,7 +52,7 @@ export async function surveyObject(env, key) {
 // One writer for every path: the queue, a re-parse for OCR, anything added later. The
 // answer's metadata is what /api/jobs reads, so it is written here and nowhere else.
 export async function storeAnswer(env, key, { report, bytes, name, started = Date.now() }) {
-  const { empty, weak, ocr, status } = scanPages(report);
+  const { empty, weak, ocr, review, status } = scanPages(report);
 
   const answer = {
     ok: true,
@@ -66,6 +66,7 @@ export async function storeAnswer(env, key, { report, bytes, name, started = Dat
     emptyPages: empty,
     weakPages: weak,
     ocrPages: ocr,
+    reviewPages: review,
     report,
   };
 

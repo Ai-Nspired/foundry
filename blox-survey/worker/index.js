@@ -18,16 +18,27 @@
 import { VERSION } from '../src/survey.js';
 import { surveyAny, ACCEPTS } from '../src/ingest.js';
 import { processKey, readAnswer, ocrAnswer, answerKey, isJob, ANSWER_SUFFIX } from './pipeline.js';
-import { scanPages } from '../src/ocr-gate.js';
+import { scanPages, MIN_PAGE_CHARS, MIN_OCR_CONFIDENCE } from '../src/ocr-gate.js';
 import { buildPlan, parseSelection, trimReport, textSummary, diffReports, extractUnits } from '../src/plan.js';
 import taxonomy from '../src/taxonomy.json';
+import { RateLimiter } from './limiter.js';
+
+export { RateLimiter };
 import grammar from '../src/grammar.json';
 
 const MAX_BYTES = 10 * 1024 * 1024;
+// A scanned 20-page PDF is easily 15 MiB, and the async door writes it to R2 rather than
+// parsing it in the request. The sync door stays small on purpose: it holds the bytes in
+// memory for the whole parse.
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_DIFF_BYTES = 4 * 1024 * 1024;
 const MAX_TEXT_CHARS = 2_000_000;
 const MAX_UNITS = 1000;
 const INBOX_PREFIX = 'by-hash/';
+
+// Which routes spend money: a survey, an extract, a queue write, an OCR merge, a diff.
+const WRITE_PATHS = new Set(['/api/survey', '/api/extract', '/api/upload', '/api/ocr-result', '/api/diff']);
+const RATE = { write: 60, read: 240, windowMs: 60_000 };
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -66,6 +77,47 @@ function denied(request, env) {
   let diff = 0;
   for (let i = 0; i < want.length; i += 1) diff |= given.charCodeAt(i) ^ want.charCodeAt(i);
   return diff === 0 ? null : fail('E_UNAUTHORIZED', 'unauthorized', 401);
+}
+
+// Counted per address, per class of request. Two budgets, because reading a result is
+// cheap and writing an inbox object is not. If the binding is missing the API behaves as
+// it did before: a limiter that fails must not take the service down with it.
+async function rateLimited(request, env, kind) {
+  if (!env.LIMITER) return null;
+
+  const configured = Number(kind === 'write' ? env.RATE_WRITE_LIMIT : env.RATE_READ_LIMIT);
+  const limit = Number.isFinite(configured) && configured > 0 ? configured : RATE[kind];
+  const ip = request.headers.get('cf-connecting-ip') || 'local';
+
+  try {
+    const stub = env.LIMITER.get(env.LIMITER.idFromName(ip));
+    const response = await stub.fetch('https://limiter/check', {
+      method: 'POST',
+      body: JSON.stringify({ key: kind, limit, windowMs: RATE.windowMs }),
+    });
+    if (!response.ok) return null;
+
+    const state = await response.json();
+    if (state.allowed) return null;
+
+    return new Response(JSON.stringify({
+      ok: false,
+      code: 'E_RATE',
+      error: `${kind} limit reached: ${limit} per ${RATE.windowMs / 1000}s`,
+      retryAfter: state.retryAfter,
+      limit,
+    }, null, 2), {
+      status: 429,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'retry-after': String(state.retryAfter),
+        'cache-control': 'no-store',
+        ...CORS,
+      },
+    });
+  } catch {
+    return null;
+  }
 }
 
 function safeName(name) {
@@ -163,6 +215,8 @@ export default {
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
+    // Health is never counted: a monitor should not be able to lock itself out, and it
+    // costs nothing.
     if (url.pathname === '/api/health') {
       return json({
         ok: true,
@@ -177,11 +231,18 @@ export default {
           negate: 'prefix a token with - to exclude it',
           where: '?select= on /api/survey and /api/extract, or in the page',
         },
-        limits: { units: MAX_UNITS, textChars: MAX_TEXT_CHARS, diffBytes: MAX_DIFF_BYTES },
+        limits: { units: MAX_UNITS, textChars: MAX_TEXT_CHARS, diffBytes: MAX_DIFF_BYTES, uploadBytes: MAX_UPLOAD_BYTES },
+        rate: { writePerMinute: Number(env.RATE_WRITE_LIMIT) || RATE.write, readPerMinute: Number(env.RATE_READ_LIMIT) || RATE.read, scope: 'per address, fixed window' },
+        ocr: {
+          minPageChars: MIN_PAGE_CHARS,
+          minOcrConfidence: MIN_OCR_CONFIDENCE,
+          statuses: ['done', 'needs-ocr', 'review'],
+          note: 'review means OCR read the page but its mean confidence was below the floor',
+        },
         routes: {
           'POST /api/survey': 'bytes in, report out, parsed in the request',
           'POST /api/extract': 'bytes in, selected units with their text out',
-          'POST /api/upload': 'bytes in, 202 queued; consumer parses via R2 + Queue',
+          'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; consumer parses via R2 + Queue`,
           'GET /api/result?key=': 'the stored answer for a queued key',
           'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
           'POST /api/diff': 'two surveys in (key or text), structural changes out',
@@ -191,6 +252,9 @@ export default {
       });
     }
 
+    const limited = await rateLimited(request, env, WRITE_PATHS.has(url.pathname) ? 'write' : 'read');
+    if (limited) return limited;
+
     // Async door: store, enqueue, return immediately. The key is the content hash, so
     // sending the same bytes twice costs one parse, not two.
     if (url.pathname === '/api/upload') {
@@ -198,7 +262,7 @@ export default {
       const blocked = denied(request, env);
       if (blocked) return blocked;
 
-      const body = await readBody(request, MAX_BYTES);
+      const body = await readBody(request, MAX_UPLOAD_BYTES);
       if (body.error) return body.error;
 
       const name = safeName(url.searchParams.get('name') || request.headers.get('x-filename') || 'upload');
@@ -298,7 +362,8 @@ export default {
         const page = Number(entry?.page);
         const value = typeof entry?.text === 'string' ? entry.text : '';
         if (!Number.isInteger(page) || page < 1 || !value.trim()) continue;
-        texts.set(page, value);
+        const confidence = Number(entry?.confidence);
+        texts.set(page, { text: value, confidence: Number.isFinite(confidence) ? confidence : null });
       }
       if (!texts.size) return fail('E_OCR', 'no usable pages: send { page, text } with text', 400);
 
@@ -311,6 +376,8 @@ export default {
           emptyPages: answer.emptyPages,
           weakPages: answer.weakPages,
           ocrPages: answer.ocrPages,
+          reviewPages: answer.reviewPages,
+          ocrConfidence: answer.report.pdf?.ocrConfidence ?? null,
           coverage: answer.report.coverage,
           ocrSource: answer.report.pdf?.ocrSource ?? null,
           result: `/api/result?key=${encodeURIComponent(key)}`,
@@ -429,6 +496,7 @@ export default {
         emptyPages: gate.empty,
         weakPages: gate.weak,
         ocrPages: gate.ocr,
+        reviewPages: gate.review,
         report: trimReport(report, { limit, units }),
       };
 

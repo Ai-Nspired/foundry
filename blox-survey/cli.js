@@ -63,7 +63,7 @@ for (const r of reports) {
   if (r.pdf) {
     const gate = scanPages(r);
     console.log(`  pdf: ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted`);
-    console.log(`  ocr: ${gate.status}${gate.ocr.length ? ` · page(s) ${gate.ocr.join(', ')} — empty ${gate.empty.join(', ') || 'none'}, weak ${gate.weak.join(', ') || 'none'}` : ''}`);
+    console.log(`  ocr: ${gate.status}${gate.ocr.length ? ` · page(s) ${gate.ocr.join(', ')} — empty ${gate.empty.join(', ') || 'none'}, weak ${gate.weak.join(', ') || 'none'}` : ''}${gate.review.length ? ` · review page(s) ${gate.review.join(', ')} (OCR confidence below ${gate.minOcrConfidence})` : ''}`);
     if (r.pdf.columns?.multiColumnPages?.length) {
       console.log(`  columns: ${r.pdf.columns.columns} on page(s) ${r.pdf.columns.multiColumnPages.join(', ')} — measured from text positions, so plain extraction interleaves them`);
     }

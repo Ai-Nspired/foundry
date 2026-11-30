@@ -17,6 +17,12 @@
     "producers": [{ "binding": "JOBS", "queue": "survey-jobs" }],
     "consumers": [{ "queue": "survey-jobs", "max_batch_size": 5, "max_retries": 3 }]
   },
+  // One object per caller address, holding two counters. The class is exported by
+  // blox-survey/worker/limiter.js; the migration is what tells Cloudflare to create it.
+  "durable_objects": {
+    "bindings": [{ "name": "LIMITER", "class_name": "RateLimiter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RateLimiter"] }],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",

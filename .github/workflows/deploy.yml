@@ -35,6 +35,11 @@ jobs:
       - name: round-trip selftest on the repository's own files
         run: node blox-survey/cli.js index.html code-blox.html code-blox-js.html
 
+      # Every format with a reader gets one fixture and its expected answer. A reader
+      # that regresses fails here, before anything is deployed.
+      - name: fixture corpus
+        run: node blox-survey/scripts/check-fixtures.mjs
+
       - name: keep the report as a build artifact
         if: always()
         run: node blox-survey/cli.js --json index.html code-blox.html code-blox-js.html > survey-report.json || true

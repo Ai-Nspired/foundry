@@ -9,15 +9,24 @@
 // that page would be accepted as read and OCR would never be asked for it.
 export const MIN_PAGE_CHARS = 24;
 
+// Tesseract reports a mean confidence per page on a 0–100 scale. Below this, the page has
+// text but the text is a guess: it should not be extracted from without a person looking.
+export const MIN_OCR_CONFIDENCE = 60;
+
 export function scanPages(report) {
   const pages = report?.pdf?.pages ?? [];
   const empty = [];
   const weak = [];
+  const review = [];
 
   for (const page of pages) {
     const meaningful = page.nonSpace ?? page.chars ?? 0;
     if (meaningful === 0) empty.push(page.index);
     else if (meaningful < MIN_PAGE_CHARS) weak.push(page.index);
+
+    // A page that was read by OCR and came back unsure is neither readable nor empty.
+    const confidence = page.ocrConfidence;
+    if (Number.isFinite(confidence) && confidence < MIN_OCR_CONFIDENCE) review.push(page.index);
   }
 
   const ocr = [...empty, ...weak].sort((a, b) => a - b);
@@ -29,7 +38,12 @@ export function scanPages(report) {
     weak,
     // The only pages OCR would ever be asked to read.
     ocr,
-    status: ocr.length ? 'needs-ocr' : 'done',
+    // Pages OCR did read, but not convincingly. Re-running OCR would not help; a reader
+    // has to decide. Kept apart from `weak` so the two questions do not blur.
+    review,
+    // needs-ocr asks for a read; review asks for a look; done asks for nothing.
+    status: ocr.length ? 'needs-ocr' : review.length ? 'review' : 'done',
     minPageChars: MIN_PAGE_CHARS,
+    minOcrConfidence: MIN_OCR_CONFIDENCE,
   };
 }

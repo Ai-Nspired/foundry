@@ -103,6 +103,7 @@
   .metric .v { font-size: 22px; margin-top: 5px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
   .metric .v.pass { color: var(--pass); }
   .metric .v.fail { color: var(--fail); }
+  .metric .v.warn { color: var(--warn); }
   .metric .v small { font-size: 11px; color: var(--faint); margin-left: 4px; letter-spacing: 0; }
 
   .gauge { padding: 12px 16px 14px; border-bottom: 1px solid var(--line); }
@@ -155,7 +156,7 @@
   <header>
     <div class="mark">
       <h1>Survey</h1>
-      <span class="ver">v0.3</span>
+      <span class="ver">v0.4</span>
     </div>
     <p>Pre-determination, before extraction and before any decision: parse, walk, classify, measure. Compute only — no model, no network, same input, same report. Upload a file to see what the machine can currently name, and what it cannot.</p>
     <div class="legend">
@@ -218,7 +219,7 @@
   </div>
 
   <div class="foot">
-    <span>survey 0.3 · taxonomy <span id="taxver">—</span></span>
+    <span>survey 0.4 · taxonomy <span id="taxver">—</span></span>
     <span>parser: acorn 8.14.0 (vendored)</span>
     <span>api: POST /api/survey</span>
     <span>nothing leaves this page</span>
@@ -412,7 +413,7 @@ function render() {
     ${r.pdf ? `<div class="metric"><div class="k">pages</div><div class="v">${num(r.pdf.pageCount)}</div></div>` : ''}
     ${r.csv ? `<div class="metric"><div class="k">rows</div><div class="v">${num(r.csv.rows)}</div></div>` : ''}
     ${r.docx ? `<div class="metric"><div class="k">paragraphs</div><div class="v">${num(r.docx.kept)}</div></div>` : ''}
-    ${r.pdf ? `<div class="metric"><div class="k">ocr</div><div class="v ${gate.ocr.length ? '' : 'pass'}">${gate.ocr.length ? esc(gate.ocr.join(', ')) : 'none'}</div></div>` : ''}
+    ${r.pdf ? `<div class="metric"><div class="k">ocr</div><div class="v ${gate.ocr.length ? '' : gate.review.length ? 'warn' : 'pass'}">${gate.ocr.length ? esc(gate.ocr.join(', ')) : gate.review.length ? 'review' : 'none'}</div></div>` : ''}
     ${r.pdf?.columns ? `<div class="metric"><div class="k">columns</div><div class="v">${r.pdf.columns.columns}<small>${r.pdf.columns.mixed ? 'mixed' : ''}</small></div></div>` : ''}
     <div class="metric"><div class="k">round-trip</div><div class="v ${r.selftest?.pass ? 'pass' : 'fail'}">${r.selftest?.pass ? 'PASS' : 'FAIL'}</div></div>
   </div>`);
@@ -445,8 +446,8 @@ function render() {
 
   if (r.pdf) {
     parts.push(`<div class="sect"><h3>pages <em>— ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted</em></h3>
-      <table><tr><th>page</th><th>chars</th><th>text begins</th></tr>${
-        r.pdf.pages.map((p) => `<tr><td class="n">${p.index}</td><td class="n">${num(p.chars)}</td><td class="h">${esc(p.head) || '—'}</td></tr>`).join('')
+      <table><tr><th>page</th><th>chars</th><th>ocr conf</th><th>text begins</th></tr>${
+        r.pdf.pages.map((p) => `<tr><td class="n">${p.index}</td><td class="n">${num(p.chars)}</td><td class="n">${p.ocrConfidence != null ? p.ocrConfidence : '—'}</td><td class="h">${esc(p.head) || '—'}</td></tr>`).join('')
       }</table>
       ${gate.ocr.length
         ? `<div class="callout warn" style="margin-top:10px"><strong>needs ocr — page(s) ${gate.ocr.join(', ')}</strong>${
@@ -455,6 +456,9 @@ function render() {
           }These are the only pages an OCR pass would read.
           <div style="margin-top:8px"><button class="ghost" id="ocrRun" type="button">read ${gate.ocr.length} page(s) with OCR — on this device</button></div></div>`
         : '<div class="callout" style="margin-top:10px"><strong>every page has a text layer</strong>nothing here needs OCR.</div>'}
+      ${gate.review.length
+        ? `<div class="callout warn" style="margin-top:10px"><strong>review — page(s) ${gate.review.join(', ')}</strong>OCR read these pages, but the mean confidence came back under ${gate.minOcrConfidence}. The text is there; it is a guess. Check it before it is extracted from.</div>`
+        : ''}
       ${r.pdf.columns?.multiColumnPages?.length
         ? `<div class="callout warn" style="margin-top:10px"><strong>columns — page(s) ${r.pdf.columns.multiColumnPages.join(', ')}</strong>${esc(String(r.pdf.columns.columns))} columns measured from where the text starts. Plain extraction reads across them, so the text will interleave; the layout is in <b>pdf.columns</code>.</div>`
         : ''}
@@ -857,7 +861,7 @@ async function runJobOcr(button) {
     button.textContent = 'saving…';
     const pages = merged.pdf.pages
       .filter((page) => gate.ocr.includes(page.index))
-      .map((page) => ({ page: page.index, text: merged.text.slice(page.start, page.end) }));
+      .map((page) => ({ page: page.index, text: merged.text.slice(page.start, page.end), confidence: page.ocrConfidence }));
 
     const saved = await fetch(`/api/ocr-result?key=${encodeURIComponent(key)}`, {
       method: 'POST',
