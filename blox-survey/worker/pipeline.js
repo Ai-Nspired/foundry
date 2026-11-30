@@ -34,12 +34,15 @@ export async function surveyObject(env, key) {
 
   const data = await object.arrayBuffer();
   const name = nameOf(key);
+  // pdf.js transfers the buffer to its worker, detaching it, so take the size from R2
+  // rather than reading data.byteLength after the parse.
+  const bytes = object.size ?? data.byteLength;
 
   const report = looksLikePdf(data, name)
     ? await surveyPdf(data, { path: name, taxonomy, grammar, lib: pdfLib() })
     : survey(new TextDecoder('utf-8').decode(data), { path: name, taxonomy, grammar });
 
-  return { report, bytes: data.byteLength };
+  return { report, bytes };
 }
 
 export async function processKey(env, key) {
