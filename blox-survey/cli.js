@@ -64,6 +64,27 @@ for (const r of reports) {
     const gate = scanPages(r);
     console.log(`  pdf: ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted`);
     console.log(`  ocr: ${gate.status}${gate.ocr.length ? ` · page(s) ${gate.ocr.join(', ')} — empty ${gate.empty.join(', ') || 'none'}, weak ${gate.weak.join(', ') || 'none'}` : ''}`);
+    if (r.pdf.columns?.multiColumnPages?.length) {
+      console.log(`  columns: ${r.pdf.columns.columns} on page(s) ${r.pdf.columns.multiColumnPages.join(', ')} — measured from text positions, so plain extraction interleaves them`);
+    }
+  }
+  if (r.doc) {
+    const d = r.doc;
+    console.log(`  doc: ${d.paragraphs} paragraph(s) · ${d.pieces} piece(s)${d.pieceTable ? ' via the piece table' : ' (Word 6/95 layout)'} · ${num(d.extractedChars)} chars extracted`);
+  }
+  if (r.rtf) {
+    console.log(`  rtf: ${r.rtf.paragraphs} paragraph(s) · codepage ${r.rtf.codepage} · ${num(r.rtf.controlWords)} control word(s) read as markup`);
+  }
+  if (r.eml) {
+    const e = r.eml;
+    console.log(`  eml: ${e.partCount} part(s) · ${e.attachments.length} attachment(s) · subject ${JSON.stringify(e.subject)}${e.htmlOnly ? ' · html only' : ''}`);
+    for (const attachment of e.attachments) {
+      console.log(`    attachment ${attachment.name}  ${attachment.format ?? '?'}  ${num(attachment.bytes)} B${attachment.pass === false ? '  ROUND-TRIP FAIL' : ''}`);
+    }
+  }
+  if (r.xls) {
+    const x = r.xls;
+    console.log(`  xls: ${x.sheetCount} sheet(s) · ${num(x.rows)} row(s) · sheets ${x.sheets.map((s) => `${s.name}[${num(s.rows)}]`).join(', ')}`);
   }
   if (r.docx) {
     const d = r.docx;
@@ -77,7 +98,7 @@ for (const r of reports) {
     const p = r.pptx;
     console.log(`  pptx: ${p.slideCount} slide(s) · ${num(p.paragraphs)} paragraph(s) · first ${JSON.stringify(p.titles[0] ?? null)}`);
   }
-  if (r.csv && !r.xlsx) {
+  if (r.csv && !r.xlsx && !r.xls) {
     const c = r.csv;
     console.log(`  csv: ${c.rows} row(s) · ${c.delimiterName} separated · ${c.columns.length} column(s)${c.headerDetected ? ' (header)' : ''}${c.ragged.length ? ` · ragged ${c.ragged.length}` : ''}`);
   }

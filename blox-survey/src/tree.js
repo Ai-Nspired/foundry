@@ -25,6 +25,10 @@ const UNIT_OF = {
   pptx: 'paragraph',
   csv: 'row',
   xlsx: 'row',
+  xls: 'row',
+  doc: 'paragraph',
+  eml: 'block',
+  rtf: 'paragraph',
   md: 'block',
   html: 'element',
   css: 'rule',
@@ -126,7 +130,7 @@ export function buildTree(ranges, language, extra = {}) {
   const nodes = blankNodes(ranges);
   const unit = unitOf(language);
 
-  if ((language === 'csv' || language === 'xlsx') && nodes.length) {
+  if ((language === 'csv' || language === 'xlsx' || language === 'xls') && nodes.length) {
     const rows = extra.csv?.records ?? [];
     nestRecords(nodes, rows, (i) => rows[i - 1]?.cells ?? 0);
   } else if (language === 'docx') {

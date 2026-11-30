@@ -155,7 +155,7 @@
   <header>
     <div class="mark">
       <h1>Survey</h1>
-      <span class="ver">v0.2</span>
+      <span class="ver">v0.3</span>
     </div>
     <p>Pre-determination, before extraction and before any decision: parse, walk, classify, measure. Compute only — no model, no network, same input, same report. Upload a file to see what the machine can currently name, and what it cannot.</p>
     <div class="legend">
@@ -188,6 +188,19 @@
       </section>
 
       <section class="panel">
+        <div class="panel-h"><h2>inbox job</h2><span class="count" id="jobCount">—</span></div>
+        <div class="panel-b">
+          <input id="jobKey" spellcheck="false" placeholder="by-hash/… from /api/upload"
+            style="width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;color:var(--text);font-family:inherit;font-size:11px;padding:8px;">
+          <div class="samples">
+            <button class="ghost" id="jobLoad" type="button">load key</button>
+            <button class="ghost" id="jobList" type="button">recent jobs</button>
+          </div>
+          <div id="jobState" style="font-size:11px;color:var(--faint)">no key loaded</div>
+        </div>
+      </section>
+
+      <section class="panel">
         <div class="panel-h"><h2>paste</h2></div>
         <div class="panel-b">
           <textarea id="paste" spellcheck="false" placeholder="…or paste source here" style="width:100%;min-height:110px;resize:vertical;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;color:var(--text);font-family:inherit;font-size:11.5px;padding:10px;"></textarea>
@@ -205,7 +218,7 @@
   </div>
 
   <div class="foot">
-    <span>survey 0.2 · taxonomy <span id="taxver">—</span></span>
+    <span>survey 0.3 · taxonomy <span id="taxver">—</span></span>
     <span>parser: acorn 8.14.0 (vendored)</span>
     <span>api: POST /api/survey</span>
     <span>nothing leaves this page</span>
@@ -400,6 +413,7 @@ function render() {
     ${r.csv ? `<div class="metric"><div class="k">rows</div><div class="v">${num(r.csv.rows)}</div></div>` : ''}
     ${r.docx ? `<div class="metric"><div class="k">paragraphs</div><div class="v">${num(r.docx.kept)}</div></div>` : ''}
     ${r.pdf ? `<div class="metric"><div class="k">ocr</div><div class="v ${gate.ocr.length ? '' : 'pass'}">${gate.ocr.length ? esc(gate.ocr.join(', ')) : 'none'}</div></div>` : ''}
+    ${r.pdf?.columns ? `<div class="metric"><div class="k">columns</div><div class="v">${r.pdf.columns.columns}<small>${r.pdf.columns.mixed ? 'mixed' : ''}</small></div></div>` : ''}
     <div class="metric"><div class="k">round-trip</div><div class="v ${r.selftest?.pass ? 'pass' : 'fail'}">${r.selftest?.pass ? 'PASS' : 'FAIL'}</div></div>
   </div>`);
 
@@ -441,6 +455,9 @@ function render() {
           }These are the only pages an OCR pass would read.
           <div style="margin-top:8px"><button class="ghost" id="ocrRun" type="button">read ${gate.ocr.length} page(s) with OCR — on this device</button></div></div>`
         : '<div class="callout" style="margin-top:10px"><strong>every page has a text layer</strong>nothing here needs OCR.</div>'}
+      ${r.pdf.columns?.multiColumnPages?.length
+        ? `<div class="callout warn" style="margin-top:10px"><strong>columns — page(s) ${r.pdf.columns.multiColumnPages.join(', ')}</strong>${esc(String(r.pdf.columns.columns))} columns measured from where the text starts. Plain extraction reads across them, so the text will interleave; the layout is in <b>pdf.columns</code>.</div>`
+        : ''}
     </div>`);
   }
 
@@ -766,6 +783,116 @@ async function copyText(value) {
     area.remove();
   }
 }
+
+/* ------------------------------------------------------------------ inbox */
+
+// The queue and this page are two halves of one loop: the Worker cannot rasterise a page,
+// and the browser should not have to keep a copy of the file to help. A key goes in, the
+// answer comes back, OCR runs here, and only the text goes back to be merged.
+
+let lastJob = null;
+const jobState = $('jobState');
+
+function setJob(html) {
+  jobState.innerHTML = html;
+}
+
+async function loadJob(key) {
+  if (!key) return;
+  setJob(`loading ${esc(key)}…`);
+  try {
+    const response = await fetch(`/api/result?key=${encodeURIComponent(key)}`);
+    const body = await response.json();
+    lastJob = { key, body };
+    paintJob();
+  } catch (error) {
+    setJob(`<span style="color:var(--fail)">${esc(error.message)}</span>`);
+  }
+}
+
+function paintJob() {
+  if (!lastJob) return;
+  const { key, body } = lastJob;
+  const gate = body.report ? scanPages(body.report) : { ocr: [] };
+  $('jobCount').textContent = body.status ?? '—';
+
+  const parts = [
+    `<div>${esc(key)}</div>`,
+    `<div>status <b>${esc(body.status ?? '?')}</b>${body.ocrPages?.length ? ` · ocr pages ${body.ocrPages.join(', ')}` : ''}</div>`,
+  ];
+  if (body.report) {
+    parts.push(`<div>${esc(body.report.language)} · ${num(body.report.ranges)} range(s) · coverage ${body.report.coverage.pct}%</div>`);
+  }
+  if (body.status === 'queued') parts.push('<div>the consumer has not written an answer yet</div>');
+  if (body.status === 'needs-ocr' && gate.ocr.length) {
+    parts.push(`<div style="margin-top:6px"><button class="ghost" id="jobOcr" type="button">read ${gate.ocr.length} page(s) here, then save</button></div>`);
+  }
+  setJob(parts.join(''));
+
+  const button = document.getElementById('jobOcr');
+  if (button) button.addEventListener('click', () => runJobOcr(button));
+}
+
+async function runJobOcr(button) {
+  const { key } = lastJob;
+  button.disabled = true;
+  try {
+    button.textContent = 'fetching bytes…';
+    const response = await fetch(`/api/file?key=${encodeURIComponent(key)}`);
+    if (!response.ok) throw new Error(`bytes unavailable: HTTP ${response.status}`);
+    const buffer = await response.arrayBuffer();
+
+    const report = await surveyAny(new Uint8Array(buffer), { name: lastJob.body?.name || key, taxonomy, grammar });
+    const gate = scanPages(report);
+    const merged = await ocrPdf(report, buffer, {
+      pages: gate.ocr,
+      path: report.path,
+      taxonomy,
+      grammar,
+      onProgress: (message) => {
+        button.textContent = `${message.status}${message.progress ? ` ${Math.round(message.progress * 100)}%` : ''}`;
+      },
+    });
+
+    button.textContent = 'saving…';
+    const pages = merged.pdf.pages
+      .filter((page) => gate.ocr.includes(page.index))
+      .map((page) => ({ page: page.index, text: merged.text.slice(page.start, page.end) }));
+
+    const saved = await fetch(`/api/ocr-result?key=${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ pages, engine: 'tesseract-wasm, on this device' }),
+    });
+    const body = await saved.json();
+    if (!saved.ok) throw new Error(body.error || `save failed: HTTP ${saved.status}`);
+    await loadJob(key);
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = `OCR failed: ${error.message}`;
+  }
+}
+
+$('jobLoad').addEventListener('click', () => loadJob($('jobKey').value.trim()));
+$('jobList').addEventListener('click', async () => {
+  setJob('loading recent jobs…');
+  try {
+    const body = await (await fetch('/api/jobs?limit=5')).json();
+    if (!body.jobs?.length) {
+      setJob('the inbox is empty');
+      return;
+    }
+    setJob(body.jobs.map((job) => `<button class="ghost" data-key="${esc(job.key)}" type="button">${esc(job.status)} · ${esc(job.name || job.key)}</button>`).join(' '));
+    for (const button of jobState.querySelectorAll('[data-key]')) {
+      button.addEventListener('click', () => {
+        $('jobKey').value = button.dataset.key;
+        loadJob(button.dataset.key);
+      });
+    }
+  } catch (error) {
+    setJob(`<span style="color:var(--fail)">${esc(error.message)}</span>`);
+  }
+});
 
 function inner(r) {
   const bits = [`<div class="ch"><b>${esc(r.language)}</b><span>${num(r.bytes)} B</span><span>coverage ${r.coverage.pct}%</span><span>ranges ${num(r.ranges)}</span><span>round-trip ${r.selftest?.pass ? 'PASS' : 'FAIL'}</span></div>`];

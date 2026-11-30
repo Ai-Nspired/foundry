@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "note": "Data, not code. A block kind is a claim about a node. Coverage rises by editing this file, never by touching the engine.",
   "groups": {
     "module": "imports and exports: what this file takes from, or gives to, another file",
@@ -100,6 +100,33 @@
       "kinds": [
         { "kind": "xlsx.header", "node": "header", "group": "structure" },
         { "kind": "xlsx.row", "node": "row", "group": "record" }
+      ]
+    },
+    "xls": {
+      "note": "The same row unit as an .xlsx, from the BIFF8 records instead of a ZIP: one kind set, so a 2003 workbook and a 2010 workbook are surveyed the same way.",
+      "kinds": [
+        { "kind": "xls.header", "node": "header", "group": "structure" },
+        { "kind": "xls.row", "node": "row", "group": "record" }
+      ]
+    },
+    "doc": {
+      "note": "Word 97–2003: the paragraph is the unit, recovered from the piece table. Formatting is not claimed, so there is one kind.",
+      "kinds": [
+        { "kind": "doc.paragraph", "node": "block", "group": "content" }
+      ]
+    },
+    "eml": {
+      "note": "A message is headers plus bodies; the quoted reply is its own kind because it is the part a reader skips and a citation must not.",
+      "kinds": [
+        { "kind": "eml.header", "node": "block", "group": "structure" },
+        { "kind": "eml.body", "node": "block", "group": "content" },
+        { "kind": "eml.quote", "node": "block", "group": "content" }
+      ]
+    },
+    "rtf": {
+      "note": "Rich Text: control words are markup, not content, so what survives is the paragraph.",
+      "kinds": [
+        { "kind": "rtf.paragraph", "node": "block", "group": "content" }
       ]
     },
     "pptx": {

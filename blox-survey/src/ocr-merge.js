@@ -15,7 +15,9 @@ function pageAt(pages, offset) {
 }
 
 export function mergeOcrText(report, texts, { path = '', taxonomy, grammar } = {}) {
-  if (!report?.pdf || !report?.text) throw new Error('no extracted text to replace: survey the PDF first');
+  // An empty text layer is the normal case here, not a missing one: a fully scanned PDF
+  // has no text at all, which is exactly what OCR is for. Only a missing string is an error.
+  if (!report?.pdf || typeof report?.text !== 'string') throw new Error('no extracted text to replace: survey the PDF first');
 
   const pageTexts = report.pdf.pages.map((page) => report.text.slice(page.start, page.end));
   for (const [pageNumber, text] of texts) {
@@ -23,6 +25,12 @@ export function mergeOcrText(report, texts, { path = '', taxonomy, grammar } = {
   }
 
   const { text, pages } = joinPages(pageTexts);
+  // OCR replaces characters, not geometry: the columns measured before OCR still hold.
+  for (const page of pages) {
+    const before = report.pdf.pages.find((candidate) => candidate.index === page.index);
+    page.columns = before?.columns ?? null;
+    page.columnConfidence = before?.columnConfidence ?? null;
+  }
   const next = survey(text, { language: 'text', path, taxonomy, grammar });
 
   const ocrPages = [...texts.keys()].filter((n) => n >= 1 && n <= pages.length).sort((a, b) => a - b);

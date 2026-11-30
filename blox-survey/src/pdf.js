@@ -26,7 +26,7 @@ export async function surveyPdf(data, { path = '', taxonomy, grammar } = {}) {
   // Read the size before extraction: the buffer can be transferred or detached by the
   // parser, so measuring it afterwards is unreliable.
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
-  const { text, pages, pageCount } = await extractWithUnpdf(data);
+  const { text, pages, pageCount, layout } = await extractWithUnpdf(data);
 
   const report = survey(text, { language: 'text', path, taxonomy, grammar });
 
@@ -37,6 +37,23 @@ export async function surveyPdf(data, { path = '', taxonomy, grammar } = {}) {
     extractedChars: text.length,
     emptyPages: pages.filter((p) => p.chars === 0).map((p) => p.index),
     pages,
+    // Measured, not assumed: which pages are laid out in columns, and how sure the
+    // clustering is. Null when the geometry pass could not run.
+    columns: layout
+      ? {
+        columns: layout.columns,
+        mixed: layout.mixed,
+        multiColumnPages: layout.multiColumnPages ?? [],
+        perPage: (layout.pages ?? []).map((page) => ({
+          index: page.index,
+          width: page.width,
+          columns: page.columns,
+          confidence: page.confidence,
+          gap: page.gap,
+          share: page.share,
+        })),
+      }
+      : null,
   };
 
   if (report.rangeList) {
@@ -47,9 +64,14 @@ export async function surveyPdf(data, { path = '', taxonomy, grammar } = {}) {
   // JSON): OCR needs it to replace one page without re-parsing the whole file.
   Object.defineProperty(report, 'text', { value: text, enumerable: false, configurable: true });
 
+  const columns = report.pdf.columns;
   report.note =
     `PDF text layer: ${pageCount} page(s), ${text.length} chars. Every range is cited against the extracted text, ` +
-    `so page N, offset M points back at the source.`;
+    `so page N, offset M points back at the source.` +
+    (columns?.multiColumnPages?.length
+      ? ` Page(s) ${columns.multiColumnPages.join(', ')} are laid out in ${columns.columns} columns, so plain text ` +
+        `extraction interleaves them; the layout is in pdf.columns.`
+      : '');
 
   return retag(report, 'pdf');
 }

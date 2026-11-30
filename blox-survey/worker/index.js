@@ -17,7 +17,7 @@
 
 import { VERSION } from '../src/survey.js';
 import { surveyAny, ACCEPTS } from '../src/ingest.js';
-import { processKey, readAnswer, answerKey, isJob, ANSWER_SUFFIX } from './pipeline.js';
+import { processKey, readAnswer, ocrAnswer, answerKey, isJob, ANSWER_SUFFIX } from './pipeline.js';
 import { scanPages } from '../src/ocr-gate.js';
 import { buildPlan, parseSelection, trimReport, textSummary, diffReports, extractUnits } from '../src/plan.js';
 import taxonomy from '../src/taxonomy.json';
@@ -185,6 +185,8 @@ export default {
           'GET /api/result?key=': 'the stored answer for a queued key',
           'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
           'POST /api/diff': 'two surveys in (key or text), structural changes out',
+          'GET /api/file?key=': 'the original bytes for a key, so a browser can OCR them',
+          'POST /api/ocr-result?key=': 'pages read in a browser, merged into the stored answer',
         },
       });
     }
@@ -244,6 +246,78 @@ export default {
       if (!source) return fail('E_NOT_FOUND', `no such job: ${key}`, 404);
 
       return json({ ok: true, key, status: 'queued', note: 'the consumer has not written a result yet' }, 202);
+    }
+
+    // The bytes behind a key. There is exactly one reason to hand them back: rasterising a
+    // scanned page needs a canvas, a Worker has none, and OCR is done in the tab.
+    if (url.pathname === '/api/file') {
+      const blocked = denied(request, env);
+      if (blocked) return blocked;
+      if (request.method !== 'GET') return fail('E_METHOD', 'GET /api/file?key=', 405);
+
+      const key = url.searchParams.get('key');
+      if (!key) return fail('E_KEY', 'pass ?key= as returned by /api/upload', 400);
+
+      const object = await env.BUCKET.get(key);
+      if (!object) return fail('E_NOT_FOUND', `no such key: ${key}`, 404);
+
+      const name = object.customMetadata?.name || key.split('/').pop() || 'file';
+      return new Response(object.body, {
+        headers: {
+          'content-type': object.httpMetadata?.contentType || 'application/octet-stream',
+          'content-disposition': `attachment; filename="${safeName(name)}"`,
+          'cache-control': 'no-store',
+          ...CORS,
+        },
+      });
+    }
+
+    // OCR read in the browser, merged into the stored answer here. The report keeps its
+    // shape and the gate runs again, so the answer stops saying needs-ocr.
+    if (url.pathname === '/api/ocr-result') {
+      const blocked = denied(request, env);
+      if (blocked) return blocked;
+      if (request.method !== 'POST') return fail('E_METHOD', 'POST { pages: [{ page, text }] }', 405);
+
+      const key = url.searchParams.get('key');
+      if (!key) return fail('E_KEY', 'pass ?key= the input key whose answer should be updated', 400);
+
+      const body = await readBody(request, MAX_DIFF_BYTES);
+      if (body.error) return body.error;
+
+      let parsed;
+      try {
+        parsed = JSON.parse(new TextDecoder().decode(body.data));
+      } catch (e) {
+        return fail('E_BODY', `body is not JSON: ${e.message}`, 400);
+      }
+
+      const list = Array.isArray(parsed) ? parsed : parsed.pages;
+      const texts = new Map();
+      for (const entry of Array.isArray(list) ? list : []) {
+        const page = Number(entry?.page);
+        const value = typeof entry?.text === 'string' ? entry.text : '';
+        if (!Number.isInteger(page) || page < 1 || !value.trim()) continue;
+        texts.set(page, value);
+      }
+      if (!texts.size) return fail('E_OCR', 'no usable pages: send { page, text } with text', 400);
+
+      try {
+        const answer = await ocrAnswer(env, key, texts, parsed.engine || null);
+        return json({
+          ok: true,
+          key,
+          status: answer.status,
+          emptyPages: answer.emptyPages,
+          weakPages: answer.weakPages,
+          ocrPages: answer.ocrPages,
+          coverage: answer.report.coverage,
+          ocrSource: answer.report.pdf?.ocrSource ?? null,
+          result: `/api/result?key=${encodeURIComponent(key)}`,
+        });
+      } catch (e) {
+        return fail('E_OCR', String((e && e.message) || e), 400);
+      }
     }
 
     // What is in the inbox, without keeping every key on the calling side. One list call

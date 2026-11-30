@@ -13,7 +13,7 @@ import { hash } from './hash.js';
 import { buildUnits } from './grammar.js';
 import { buildTree, unitOf } from './tree.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 // A file we claim a grammar for gets structure. Anything else gets text, which is
 // honest: it still yields exact ranges, just no understanding of the format.
@@ -136,7 +136,10 @@ export function survey(source, { language, path = '', taxonomy, grammar, hints, 
   // No extension and no grammar: name the shape it looks like, without pretending to
   // understand it. A pasted Python file should read as Python in the report, even though
   // every range in it is still a text block.
-  if (lang === 'text') {
+  // A recovered format already said what it is; running the "looks like" heuristic on the
+  // text it reconstructed would call an email a YAML file because its headers read
+  // `From: ...`.
+  if (lang === 'text' && !(hints && hints.length)) {
     const family = looksLikeFamily(source);
     if (family) {
       report.looks = family;
