@@ -1,0 +1,105 @@
+// PDF: extract the text layer, then survey it like any other text.
+//
+// pdf.js is loaded on demand (dynamic import) so the page does not pay ~1.8 MB for a
+// feature nobody used yet. Nothing leaves the browser: the file is read with
+// File.arrayBuffer() and parsed in this tab.
+
+import { survey } from './survey.js';
+
+const VENDOR = new URL('../vendor/', import.meta.url);
+
+let libPromise = null;
+let libBase = null;
+
+// vendorBase exists so a test harness can point at its own copy (Node resolves the
+// worker relative to pdf.min.mjs and needs the unminified name beside it).
+async function pdfjs(vendorBase = VENDOR) {
+  const key = vendorBase.href;
+  if (libPromise && libBase === key) return libPromise;
+  libBase = key;
+
+  libPromise = import(new URL('pdf.min.mjs', vendorBase).href).then((lib) => {
+    // Only browsers need a worker URL. Node falls back to its own fake worker.
+    if (typeof window !== 'undefined' && lib.GlobalWorkerOptions) {
+      lib.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.mjs', vendorBase).href;
+    }
+    return lib;
+  });
+  return libPromise;
+}
+
+export function looksLikePdf(bytes, name = '') {
+  if (/\.[pP][dD][fF]$/.test(String(name))) return true;
+  const head = String.fromCharCode(...new Uint8Array(bytes.slice(0, 5)));
+  return head === '%PDF-';
+}
+
+function joinItems(items) {
+  let out = '';
+  for (const item of items) {
+    if (typeof item.str === 'string') out += item.str;
+    if (item.hasEOL) out += '\n';
+  }
+  return out;
+}
+
+export async function extractPdf(data, { vendorBase } = {}) {
+  const lib = await pdfjs(vendorBase);
+  const doc = await lib.getDocument({
+    data: new Uint8Array(data),
+    isEvalSupported: false,
+    useSystemFonts: true,
+  }).promise;
+
+  const pages = [];
+  let text = '';
+
+  for (let index = 1; index <= doc.numPages; index += 1) {
+    const page = await doc.getPage(index);
+    const content = await page.getTextContent();
+    const pageText = joinItems(content.items).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+
+    const start = text.length;
+    text += pageText;
+    pages.push({
+      index,
+      start,
+      end: text.length,
+      chars: pageText.length,
+      head: pageText.replace(/\s+/g, ' ').trim().slice(0, 90),
+    });
+    if (index < doc.numPages) text += '\n\n';
+  }
+
+  return { text, pages, pageCount: doc.numPages };
+}
+
+function pageAt(pages, offset) {
+  for (const page of pages) if (offset >= page.start && offset <= page.end) return page.index;
+  return pages.length ? pages[pages.length - 1].index : null;
+}
+
+export async function surveyPdf(data, { path = '', taxonomy, grammar, vendorBase } = {}) {
+  const { text, pages, pageCount } = await extractPdf(data, { vendorBase });
+
+  const report = survey(text, { language: 'text', path, taxonomy, grammar });
+
+  report.language = 'pdf';
+  report.pdf = {
+    pageCount,
+    fileBytes: data?.byteLength ?? data?.length ?? 0,
+    extractedChars: text.length,
+    emptyPages: pages.filter((p) => p.chars === 0).map((p) => p.index),
+    pages,
+  };
+
+  if (report.rangeList) {
+    report.rangeList = report.rangeList.map((range) => ({ ...range, page: pageAt(pages, range.start) }));
+  }
+
+  report.note =
+    `PDF text layer: ${pageCount} page(s), ${text.length} chars. Every range is cited against the extracted text, ` +
+    `so page N, offset M points back at the source. Scanned pages come back empty until OCR exists.`;
+
+  return report;
+}

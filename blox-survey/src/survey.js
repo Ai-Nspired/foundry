@@ -464,6 +464,9 @@ function finish(source, language, path, ranges, extra = {}) {
     },
     kinds,
     kindBytes,
+    // Every range, so a caller can cite an offset back to a page or a line. Capped so a
+    // large file cannot turn the report into a megabyte of JSON.
+    rangeList: ranges.slice(0, 1000).map((r) => ({ start: r.start, end: r.end, kind: r.kind, name: r.name ?? null })),
     anonymousCount: anonymous.length,
     anonymous: anonymous.slice(0, 50),
     selftest: reassemble(source, ranges),

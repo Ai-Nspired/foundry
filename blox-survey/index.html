@@ -165,7 +165,7 @@
           <div class="zone" id="zone" role="button" tabindex="0" aria-label="Upload files">
             <div class="plus">+</div>
             <strong>drop files, or click</strong>
-            <span>html · css · js · json · md · text · anything. binaries are reported, not guessed.</span>
+            <span>pdf · html · css · js · json · md · text · anything</span>
           </div>
           <input type="file" id="file" multiple>
           <div class="samples">
@@ -205,6 +205,7 @@
 
 <script type="module">
 import { survey, VERSION } from './src/survey.js';
+import { surveyPdf, looksLikePdf } from './src/pdf.js';
 
 const $ = (id) => document.getElementById(id);
 const zone = $('zone'), fileInput = $('file'), list = $('list'), out = $('out');
@@ -265,11 +266,42 @@ for (const btn of document.querySelectorAll('[data-sample]')) {
 async function ingest(files) {
   for (const f of files) {
     try {
-      add(f.name, await f.text());
+      const buffer = await f.arrayBuffer();
+      if (looksLikePdf(buffer, f.name)) {
+        await addPdf(f.name, buffer);
+      } else {
+        add(f.name, new TextDecoder('utf-8').decode(buffer));
+      }
     } catch (e) {
       out.innerHTML = `<div class="callout fail"><strong>read failed</strong><pre>${esc(f.name)}\n${esc(e.message)}</pre></div>`;
     }
   }
+}
+
+// PDF: extract the text layer, then survey it. This is the only path that touches a
+// binary, and the bytes never leave the tab.
+async function addPdf(name, buffer) {
+  const entry = { name, text: '', report: null, pending: true };
+  specimens.unshift(entry);
+  selected = 0;
+  renderList();
+  render();
+
+  try {
+    entry.report = await surveyPdf(buffer, { path: name, taxonomy, grammar });
+  } catch (e) {
+    entry.report = {
+      path: name, language: 'pdf', bytes: buffer.byteLength, ranges: 0,
+      coverage: { claimed: 0, unclaimed: 0, trivia: 0, pct: 0 },
+      kinds: {}, kindBytes: {}, anonymous: [], anonymousCount: 0, rangeList: [],
+      selftest: { pass: false, drift: 0, inputHash: '-', outputHash: '-' },
+      complete: false, error: `PDF extraction failed: ${e.message}`,
+    };
+  }
+
+  entry.pending = false;
+  renderList();
+  render();
 }
 
 function add(name, text) {
@@ -299,11 +331,12 @@ function renderList() {
   $('count').textContent = String(specimens.length);
   list.innerHTML = specimens.map((s, i) => {
     const r = s.report;
-    const state = !r.selftest?.pass ? 'fail' : r.parseError ? 'warn' : r.coverage.pct < 100 ? 'warn' : 'pass';
+    const state = s.pending ? 'warn' : !r.selftest?.pass ? 'fail' : r.parseError || r.error ? 'warn' : r.coverage.pct < 100 ? 'warn' : 'pass';
+    const pct = s.pending ? '…' : `${r.coverage.pct}%`;
     return `<li><button class="spec" data-i="${i}" aria-current="${i === selected}">
       <span class="dot ${state}"></span>
       <span class="name">${esc(s.name)}</span>
-      <span class="pct">${r.coverage.pct}%</span>
+      <span class="pct">${pct}</span>
     </button></li>`;
   }).join('');
 
@@ -321,6 +354,13 @@ function render() {
     return;
   }
   const r = s.report;
+
+  if (s.pending) {
+    $('pathLabel').textContent = 'pdf · extracting text layer';
+    out.innerHTML = '<p class="empty">Reading the PDF text layer…</p>';
+    return;
+  }
+
   $('pathLabel').textContent = `${r.language} · ${kib(r.bytes)}`;
 
   const parts = [];
@@ -329,6 +369,7 @@ function render() {
     <div class="metric"><div class="k">bytes</div><div class="v">${num(r.bytes)}</div></div>
     <div class="metric"><div class="k">ranges</div><div class="v">${num(r.ranges)}</div></div>
     <div class="metric"><div class="k">coverage</div><div class="v">${r.coverage.pct}<small>%</small></div></div>
+    ${r.pdf ? `<div class="metric"><div class="k">pages</div><div class="v">${num(r.pdf.pageCount)}</div></div>` : ''}
     <div class="metric"><div class="k">round-trip</div><div class="v ${r.selftest?.pass ? 'pass' : 'fail'}">${r.selftest?.pass ? 'PASS' : 'FAIL'}</div></div>
   </div>`);
 
@@ -356,6 +397,15 @@ function render() {
     </div></div>`);
   } else if (r.error) {
     parts.push(`<div class="sect"><div class="callout fail"><strong>survey threw</strong>${esc(r.error)}</div></div>`);
+  }
+
+  if (r.pdf) {
+    parts.push(`<div class="sect"><h3>pages <em>— ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted</em></h3>
+      <table><tr><th>page</th><th>chars</th><th>text begins</th></tr>${
+        r.pdf.pages.map((p) => `<tr><td class="n">${p.index}</td><td class="n">${num(p.chars)}</td><td class="h">${esc(p.head) || '—'}</td></tr>`).join('')
+      }</table>
+      ${r.pdf.emptyPages.length ? `<div class="callout warn" style="margin-top:10px"><strong>no text layer</strong>page(s) ${r.pdf.emptyPages.join(', ')} returned nothing — scans need OCR, which does not exist yet.</div>` : ''}
+    </div>`);
   }
 
   const kinds = Object.entries(r.kinds ?? {}).sort((a, b) => b[1] - a[1]);
