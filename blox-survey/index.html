@@ -129,6 +129,8 @@
   .callout pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #ffb3b3; font-size: 11px; }
   .callout.warn { background: rgba(245, 196, 81, 0.06); border: 1px solid rgba(245, 196, 81, 0.3); }
   .callout.warn strong { color: var(--warn); font-weight: 600; display: block; margin-bottom: 4px; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+  .callout.note { background: var(--panel-2); border: 1px solid var(--line); }
+  .callout.note strong { color: var(--muted); font-weight: 600; display: block; margin-bottom: 4px; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
 
   .child { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
   .child .ch { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; font-size: 11px; color: var(--muted); }
@@ -163,9 +165,9 @@
           <div class="zone" id="zone" role="button" tabindex="0" aria-label="Upload files">
             <div class="plus">+</div>
             <strong>drop files, or click</strong>
-            <span>html · css · js · mjs · json · anything textual</span>
+            <span>html · css · js · json · md · text · anything. binaries are reported, not guessed.</span>
           </div>
-          <input type="file" id="file" multiple accept=".html,.htm,.css,.js,.mjs,.cjs,.jsx,.ts,.tsx,.json,.txt,.xml,.svg,.md">
+          <input type="file" id="file" multiple>
           <div class="samples">
             <span>repo samples</span>
             <button class="ghost" data-sample="../code-blox-js.html">code-blox-js.html</button>
@@ -336,6 +338,10 @@ function render() {
       <span>h ${esc(r.selftest?.inputHash ?? '-')}${r.selftest?.vacuous ? ' (vacuous)' : ''} · drift ${num(r.selftest?.drift)}</span>
     </div>
   </div>`);
+
+  if (r.note && !r.parseError) {
+    parts.push(`<div class="sect"><div class="callout note"><strong>${r.binary ? 'binary' : 'note'}</strong>${esc(r.note)}</div></div>`);
+  }
 
   if (r.parseError) {
     parts.push(`<div class="sect"><div class="callout fail">

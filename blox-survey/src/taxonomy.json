@@ -59,6 +59,25 @@
         "html.element.interactive": ["details", "summary", "dialog", "slot", "template"],
         "html.element.svg": ["svg", "path", "g", "circle", "rect", "line", "polygon", "polyline", "ellipse", "text", "defs", "use", "symbol", "clipPath", "linearGradient", "radialGradient", "stop"]
       }
+    },
+    "md": {
+      "kinds": [
+        { "kind": "md.heading", "node": "heading", "group": "structure" },
+        { "kind": "md.fence", "node": "fence", "group": "code" },
+        { "kind": "md.block", "node": "block", "group": "content" }
+      ]
+    },
+    "json": {
+      "kinds": [
+        { "kind": "json.pair", "node": "pair", "group": "structure" },
+        { "kind": "json.item", "node": "item", "group": "structure" }
+      ]
+    },
+    "text": {
+      "note": "No grammar: a block is a run of non-blank lines. Coverage on text is structural honesty, not understanding.",
+      "kinds": [
+        { "kind": "text.block", "node": "block", "group": "content" }
+      ]
     }
   },
   "globals": {

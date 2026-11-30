@@ -4,33 +4,91 @@
 import { parseJs } from './lex-js.js';
 import { parseCss, atRuleName, countDeclarations } from './lex-css.js';
 import { parseHtml } from './lex-html.js';
+import { parseMarkdown } from './lex-markdown.js';
+import { parseJson } from './lex-json.js';
+import { parseText } from './lex-text.js';
 import { walk } from './walk.js';
 import { hash } from './hash.js';
 
 export const VERSION = '0.1.0';
 
+// A file we claim a grammar for gets structure. Anything else gets text, which is
+// honest: it still yields exact ranges, just no understanding of the format.
+const BY_EXTENSION = {
+  js: 'js', mjs: 'js', cjs: 'js',
+  css: 'css',
+  html: 'html', htm: 'html',
+  md: 'md', markdown: 'md', mdx: 'md',
+  json: 'json', jsonc: 'json', json5: 'json',
+  jsx: 'text', ts: 'text', tsx: 'text', mts: 'text', cts: 'text',
+};
+
+const DIALECT_NOTES = {
+  jsx: 'JSX is not a grammar we claim, so it is surveyed as text.',
+  ts: 'TypeScript is not a grammar we claim yet, so it is surveyed as text.',
+  tsx: 'TSX is not a grammar we claim yet, so it is surveyed as text.',
+  mts: 'TypeScript is not a grammar we claim yet, so it is surveyed as text.',
+  cts: 'TypeScript is not a grammar we claim yet, so it is surveyed as text.',
+};
+
 export function detectLanguage(source, path = '') {
-  const p = String(path).toLowerCase();
-  if (/\.(mjs|cjs|js|jsx|ts|tsx)$/.test(p)) return 'js';
-  if (/\.css$/.test(p)) return 'css';
-  if (/\.html?$|\.htm$/.test(p)) return 'html';
+  const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
+
+  // An extension is evidence. If it is one we do not claim a grammar for (.py, .rs,
+  // .yaml, .toml …), the honest answer is text — never a guess that turns a Python
+  // function into a CSS rule because it happens to contain a brace.
+  if (ext) return BY_EXTENSION[ext.toLowerCase()] ?? 'text';
 
   const head = source.slice(0, 512).trim().toLowerCase();
   if (head.startsWith('<!doctype') || head.startsWith('<html')) return 'html';
+  if (/^[{[]/.test(head) && /"[^"]*"\s*:/.test(source.slice(0, 2048))) return 'json';
+  if (/^#{1,6}\s+\S/m.test(source.slice(0, 2048))) return 'md';
   if (/^[@.:#a-z][^{};]*\{/i.test(source.slice(0, 512)) && !/=>|\bfunction\b|\bconst\b|\blet\b/.test(source.slice(0, 512))) {
     return 'css';
   }
-  return 'js';
+  if (/\b(import|export|const|let|var|function|class|async|await)\b|=>/.test(source.slice(0, 4096))) return 'js';
+  return 'text';
+}
+
+// Binary payloads cannot be surveyed yet: no PDF or image extraction exists. Say so
+// instead of turning bytes into nonsense ranges.
+function looksBinary(source) {
+  const sample = source.slice(0, 8192);
+  if (sample.includes('\u0000')) return true;
+  let control = 0;
+  for (let k = 0; k < sample.length; k++) {
+    const code = sample.charCodeAt(k);
+    if (code === 9 || code === 10 || code === 13) continue;
+    if (code < 32) control += 1;
+  }
+  return sample.length > 0 && control / sample.length > 0.02;
 }
 
 export function survey(source, { language, path = '', taxonomy } = {}) {
+  if (looksBinary(source)) {
+    const report = finish(source, 'binary', path, [], {
+      binary: true,
+      note: 'Not text — no payload extraction yet (pdf, image, archive). Bytes and hash only.',
+    });
+    report.version = VERSION;
+    report.taxonomyVersion = taxonomy?.version ?? null;
+    return report;
+  }
+
   const lang = language || detectLanguage(source, path);
 
   let report;
   if (lang === 'js') report = surveyJs(source, taxonomy, path);
   else if (lang === 'css') report = surveyCss(source, taxonomy, path);
   else if (lang === 'html') report = surveyHtml(source, taxonomy, path);
-  else report = finish(source, lang, path, [], { unsupported: true });
+  else if (lang === 'md') report = surveyMarkdown(source, taxonomy, path);
+  else if (lang === 'json') report = surveyJson(source, taxonomy, path);
+  else report = surveyText(source, taxonomy, path);
+
+  const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
+  if (lang === 'text' && ext && DIALECT_NOTES[ext.toLowerCase()]) {
+    report.note = DIALECT_NOTES[ext.toLowerCase()];
+  }
 
   report.version = VERSION;
   report.taxonomyVersion = taxonomy?.version ?? null;
@@ -276,6 +334,79 @@ function surveyHtml(source, tax, path) {
   const elements = ranges.filter((r) => r.type === 'open-tag').length;
 
   return finish(source, 'html', path, ranges, { children, unknownTags, truncated, elements });
+}
+
+/* -------------------------------------------------------- md / json / text */
+
+function surveyMarkdown(source, tax, path) {
+  const parsed = parseMarkdown(source);
+  const byNode = new Map((tax?.languages?.md?.kinds ?? []).map((k) => [k.node, k]));
+
+  const ranges = parsed.nodes.map((node) => {
+    const spec = byNode.get(node.type) ?? null;
+    let name = null;
+    if (node.type === 'heading') name = `h${node.level} ${node.text}`.slice(0, 64);
+    else if (node.type === 'fence') name = node.info || 'fence';
+    return {
+      start: node.start,
+      end: node.end,
+      type: node.type,
+      kind: spec?.kind ?? null,
+      group: spec?.group ?? null,
+      name,
+    };
+  });
+
+  return finish(source, 'md', path, ranges, {
+    headings: parsed.nodes.filter((n) => n.type === 'heading').length,
+    fences: parsed.nodes.filter((n) => n.type === 'fence').length,
+  });
+}
+
+function surveyJson(source, tax, path) {
+  const parsed = parseJson(source);
+  const byNode = new Map((tax?.languages?.json?.kinds ?? []).map((k) => [k.node, k]));
+
+  const ranges = parsed.nodes.map((node) => {
+    const spec = byNode.get(node.type) ?? null;
+    return {
+      start: node.start,
+      end: node.end,
+      type: node.type,
+      kind: spec?.kind ?? null,
+      group: spec?.group ?? null,
+      name: node.key ?? null,
+    };
+  });
+
+  return finish(source, 'json', path, ranges, {
+    pairs: parsed.nodes.filter((n) => n.type === 'pair').length,
+    items: parsed.nodes.filter((n) => n.type === 'item').length,
+    root: parsed.root,
+  });
+}
+
+function surveyText(source, tax, path) {
+  const parsed = parseText(source);
+  const spec = (tax?.languages?.text?.kinds ?? []).find((k) => k.node === 'block');
+
+  const ranges = parsed.nodes.map((node) => ({
+    start: node.start,
+    end: node.end,
+    type: node.type,
+    kind: spec?.kind ?? 'text.block',
+    group: spec?.group ?? 'content',
+    name: null,
+  }));
+
+  const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
+
+  return finish(source, 'text', path, ranges, {
+    blocks: ranges.length,
+    note: ext
+      ? `No grammar for .${ext} yet: segmented into blank-line blocks. Ranges are still exact, and the round-trip still proves it.`
+      : 'No grammar for this format: segmented into blank-line blocks. Ranges are still exact.',
+  });
 }
 
 /* -------------------------------------------------------------- shared */
