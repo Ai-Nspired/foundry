@@ -380,6 +380,7 @@ function render() {
     <div class="metric"><div class="k">ranges</div><div class="v">${num(r.ranges)}</div></div>
     <div class="metric"><div class="k">coverage</div><div class="v">${r.coverage.pct}<small>%</small></div></div>
     ${r.pdf ? `<div class="metric"><div class="k">pages</div><div class="v">${num(r.pdf.pageCount)}</div></div>` : ''}
+    ${r.csv ? `<div class="metric"><div class="k">rows</div><div class="v">${num(r.csv.rows)}</div></div>` : ''}
     ${r.pdf ? `<div class="metric"><div class="k">ocr</div><div class="v ${gate.ocr.length ? '' : 'pass'}">${gate.ocr.length ? esc(gate.ocr.join(', ')) : 'none'}</div></div>` : ''}
     <div class="metric"><div class="k">round-trip</div><div class="v ${r.selftest?.pass ? 'pass' : 'fail'}">${r.selftest?.pass ? 'PASS' : 'FAIL'}</div></div>
   </div>`);
@@ -421,6 +422,23 @@ function render() {
           }${gate.weak.length ? `${gate.weak.length} page(s) fell under ${gate.minPageChars} non-whitespace characters (${gate.weak.join(', ')}). ` : ''
           }These are the only pages an OCR pass would read.</div>`
         : '<div class="callout" style="margin-top:10px"><strong>every page has a text layer</strong>nothing here needs OCR.</div>'}
+    </div>`);
+  }
+
+  if (r.csv) {
+    const c = r.csv;
+    parts.push(`<div class="sect"><h3>rows <em>— ${num(c.rows)} row(s) · ${esc(c.delimiterName)} separated${c.headerDetected ? ' · header detected' : ''}</em></h3>
+      ${c.columns.length ? `<p class="h">columns: ${c.columns.map((name) => esc(name)).join(' · ')}</p>` : ''}
+      <table><tr><th>row</th><th>chars</th><th>cells</th><th>row begins</th></tr>${
+        c.records.map((p) => `<tr><td class="n">${p.index}</td><td class="n">${num(p.chars)}</td><td class="n">${p.cells}</td><td class="h">${esc(p.head) || '—'}</td></tr>`).join('')
+      }</table>
+      ${c.rows > c.records.length ? `<p class="h">showing the first ${num(c.records.length)} of ${num(c.rows)} rows.</p>` : ''}
+      ${c.ragged.length
+        ? `<div class="callout warn" style="margin-top:10px"><strong>ragged — ${c.ragged.length} row(s) do not match the header</strong>${
+            c.ragged.slice(0, 12).map((x) => `row ${x.index} has ${x.cells}`).join(', ')
+          }${c.ragged.length > 12 ? ` and ${c.ragged.length - 12} more` : ''}.</div>`
+        : (c.columns.length ? '<div class="callout" style="margin-top:10px"><strong>every row matches the header</strong>no ragged records.</div>' : '')}
+      ${c.unterminatedQuote ? '<div class="callout fail" style="margin-top:10px"><strong>unterminated quote</strong>a quote opened and never closed, so the rest of the file sits inside one field.</div>' : ''}
     </div>`);
   }
 

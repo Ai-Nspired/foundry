@@ -7,6 +7,7 @@ import { parseHtml } from './lex-html.js';
 import { parseMarkdown } from './lex-markdown.js';
 import { parseJson } from './lex-json.js';
 import { parseText } from './lex-text.js';
+import { parseCsv, looksLikeHeader, cellValue, DELIMITER_NAMES } from './lex-csv.js';
 import { walk } from './walk.js';
 import { hash } from './hash.js';
 import { buildUnits } from './grammar.js';
@@ -21,6 +22,7 @@ const BY_EXTENSION = {
   html: 'html', htm: 'html',
   md: 'md', markdown: 'md', mdx: 'md',
   json: 'json', jsonc: 'json', json5: 'json',
+  csv: 'csv', tsv: 'csv',
   jsx: 'text', ts: 'text', tsx: 'text', mts: 'text', cts: 'text',
 };
 
@@ -84,6 +86,7 @@ export function survey(source, { language, path = '', taxonomy, grammar } = {}) 
   else if (lang === 'html') report = surveyHtml(source, taxonomy, path);
   else if (lang === 'md') report = surveyMarkdown(source, taxonomy, path);
   else if (lang === 'json') report = surveyJson(source, taxonomy, path);
+  else if (lang === 'csv') report = surveyCsv(source, taxonomy, path);
   else report = surveyText(source, taxonomy, path);
 
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
@@ -391,6 +394,71 @@ function surveyJson(source, tax, path) {
     items: parsed.nodes.filter((n) => n.type === 'item').length,
     root: parsed.root,
   });
+}
+
+function surveyCsv(source, tax, path) {
+  const parsed = parseCsv(source);
+  const byNode = new Map((tax?.languages?.csv?.kinds ?? []).map((k) => [k.node, k]));
+
+  const headerDetected = looksLikeHeader(parsed.rows[0], source);
+  const columns = headerDetected ? parsed.rows[0].cells.map((cell) => cellValue(source, cell)) : [];
+
+  const ranges = parsed.rows.map((row) => {
+    const type = headerDetected && row.index === 1 ? 'header' : 'row';
+    const spec = byNode.get(type) ?? null;
+    return {
+      start: row.start,
+      end: row.end,
+      type,
+      kind: spec?.kind ?? null,
+      group: spec?.group ?? null,
+      name: null,
+    };
+  });
+
+  const records = parsed.rows.map((row) => {
+    const text = source.slice(row.start, row.end);
+    return {
+      index: row.index,
+      start: row.start,
+      end: row.end,
+      chars: text.length,
+      nonSpace: text.replace(/\s+/g, '').length,
+      cells: row.cells.length,
+      // Offsets only. What is in a cell is extraction's job, not the survey's.
+      cellOffsets: row.cells.map((cell) => ({ start: cell.start, end: cell.end, quoted: cell.quoted })),
+      head: text.replace(/\s+/g, ' ').trim().slice(0, 90),
+    };
+  });
+
+  const ragged = columns.length
+    ? parsed.rows.filter((row) => row.cells.length !== columns.length).map((row) => ({ index: row.index, cells: row.cells.length }))
+    : [];
+
+  const report = finish(source, 'csv', path, ranges, {
+    csv: {
+      delimiter: parsed.delimiter,
+      delimiterName: DELIMITER_NAMES[parsed.delimiter] ?? 'custom',
+      headerDetected,
+      columns,
+      rows: parsed.rows.length,
+      ragged,
+      unterminatedQuote: parsed.unterminatedQuote,
+      // Same idea as pdf.pages: one record per row, with where it starts and ends.
+      records: records.slice(0, 1000),
+      recordsTruncated: records.length > 1000,
+    },
+    note: `CSV: ${parsed.rows.length} row(s), delimiter ${DELIMITER_NAMES[parsed.delimiter] ?? 'custom'}. Every range is one row, so row N, offset M points back at the source.`,
+  });
+
+  // Cite each range against its row, the way pdf ranges are cited against their page.
+  report.rangeList = report.rangeList.map((range) => ({ ...range, row: rowAt(records, range.start) }));
+  return report;
+}
+
+function rowAt(records, offset) {
+  for (const record of records) if (offset >= record.start && offset <= record.end) return record.index;
+  return records.length ? records[records.length - 1].index : null;
 }
 
 function surveyText(source, tax, path) {

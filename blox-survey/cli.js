@@ -62,6 +62,10 @@ for (const r of reports) {
     console.log(`  pdf: ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted`);
     console.log(`  ocr: ${gate.status}${gate.ocr.length ? ` · page(s) ${gate.ocr.join(', ')} — empty ${gate.empty.join(', ') || 'none'}, weak ${gate.weak.join(', ') || 'none'}` : ''}`);
   }
+  if (r.csv) {
+    const c = r.csv;
+    console.log(`  csv: ${c.rows} row(s) · ${c.delimiterName} separated · ${c.columns.length} column(s)${c.headerDetected ? ' (header)' : ''}${c.ragged.length ? ` · ragged ${c.ragged.length}` : ''}`);
+  }
 
   const c = r.coverage;
   console.log(`  coverage ${String(c.pct).padStart(5)}%  ${bar(c.pct)}  claimed ${num(c.claimed)}  unclaimed ${num(c.unclaimed)}  trivia ${num(c.trivia)}`);

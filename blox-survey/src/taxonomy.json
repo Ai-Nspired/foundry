@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "note": "Data, not code. A block kind is a claim about a node. Coverage rises by editing this file, never by touching the engine.",
   "languages": {
     "js": {
@@ -71,6 +71,13 @@
       "kinds": [
         { "kind": "json.pair", "node": "pair", "group": "structure" },
         { "kind": "json.item", "node": "item", "group": "structure" }
+      ]
+    },
+    "csv": {
+      "note": "The row is the record, the same way a page is the unit of a PDF. The header is a distinct kind because it is structure, not data.",
+      "kinds": [
+        { "kind": "csv.header", "node": "header", "group": "structure" },
+        { "kind": "csv.row", "node": "row", "group": "record" }
       ]
     },
     "text": {
