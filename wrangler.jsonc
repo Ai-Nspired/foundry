@@ -10,6 +10,13 @@
   "main": "blox-survey/worker/index.js",
   "compatibility_date": "2026-11-30",
   "compatibility_flags": ["nodejs_compat"],
+  // Inbox for files that should not wait inside a request, and the queue that carries
+  // the work. The bucket also holds the answers, as <key>.survey.json beside the input.
+  "r2_buckets": [{ "binding": "INBOX", "bucket_name": "survey-inbox" }],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "survey-jobs" }],
+    "consumers": [{ "queue": "survey-jobs", "max_batch_size": 5, "max_retries": 3 }]
+  },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",

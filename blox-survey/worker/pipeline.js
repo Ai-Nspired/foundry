@@ -1,0 +1,89 @@
+// R2 + Queue: the path for work that should not sit inside a request.
+//
+// An object lands in the bucket (posted here, or dropped in by anything with an S3 key),
+// the bucket's event notification puts a message on the queue, and the consumer does the
+// extraction. The caller stops waiting at "queued"; a slow or retried parse costs the
+// caller nothing and cannot time out.
+//
+// The text-layer check is the cheap gate: pages with text never need OCR, so only the
+// pages that come back empty are candidates for it later.
+
+import { survey } from '../src/survey.js';
+import { surveyPdf, looksLikePdf } from '../src/pdf.js';
+import { pdfLib } from './pdf-runtime.js';
+import taxonomy from '../src/taxonomy.json';
+import grammar from '../src/grammar.json';
+
+export const ANSWER_SUFFIX = '.survey.json';
+
+export const answerKey = (key) => `${key}${ANSWER_SUFFIX}`;
+
+// An object we wrote is not an object to survey. Without this the consumer would read its
+// own output, write another, and never stop.
+export function isJob(key) {
+  return Boolean(key) && !key.endsWith(ANSWER_SUFFIX);
+}
+
+export function nameOf(key) {
+  return String(key).split('/').pop() || key;
+}
+
+export async function surveyObject(env, key) {
+  const object = await env.INBOX.get(key);
+  if (!object) throw new Error(`object not found: ${key}`);
+
+  const data = await object.arrayBuffer();
+  const name = nameOf(key);
+
+  const report = looksLikePdf(data, name)
+    ? await surveyPdf(data, { path: name, taxonomy, grammar, lib: pdfLib() })
+    : survey(new TextDecoder('utf-8').decode(data), { path: name, taxonomy, grammar });
+
+  return { report, bytes: data.byteLength };
+}
+
+export async function processKey(env, key) {
+  const started = Date.now();
+
+  try {
+    const { report, bytes } = await surveyObject(env, key);
+    const emptyPages = report.pdf?.emptyPages ?? [];
+    const status = emptyPages.length ? 'needs-ocr' : 'done';
+
+    const answer = {
+      ok: true,
+      key,
+      status,
+      bytes,
+      ms: Date.now() - started,
+      // Named so the next stage does not have to guess: these are the pages the text
+      // layer could not account for.
+      ocrPages: emptyPages,
+      report,
+    };
+
+    await env.INBOX.put(answerKey(key), JSON.stringify(answer), {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    });
+
+    return answer;
+  } catch (error) {
+    const answer = {
+      ok: false,
+      key,
+      status: 'failed',
+      ms: Date.now() - started,
+      error: String((error && error.message) || error),
+    };
+    await env.INBOX.put(answerKey(key), JSON.stringify(answer), {
+      httpMetadata: { contentType: 'application/json; charset=utf-8' },
+    });
+    throw error;
+  }
+}
+
+export async function readAnswer(env, key) {
+  const object = await env.INBOX.get(answerKey(key));
+  if (!object) return null;
+  return JSON.parse(await object.text());
+}

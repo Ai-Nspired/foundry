@@ -59,6 +59,25 @@ jobs:
       - name: assemble public/
         run: node scripts/build-public.mjs
 
+
+      # The Worker binds an R2 bucket and a Queue consumer, so both have to exist before
+      # it can deploy. Every command here is idempotent: after the first run they fail
+      # because the resource is already there, which is not an error.
+      # Token also needs: Workers R2 Storage → Edit, Queues → Edit.
+      - name: ensure bucket, queue and the pdf trigger
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ID || secrets.CF_ACCOUNT_ID }}
+        run: |
+          npx --yes wrangler@4.169.1 r2 bucket create survey-inbox || echo "bucket already exists"
+          npx --yes wrangler@4.169.1 queues create survey-jobs || echo "queue already exists"
+          # Object-create on *.pdf is the trigger: anything that writes a PDF into the
+          # bucket gets surveyed without calling this Worker first.
+          npx --yes wrangler@4.169.1 r2 bucket notification create survey-inbox \
+            --event-types object-create --suffix .pdf --queue survey-jobs \
+            --description "survey: new pdf lands on the queue" \
+            || echo "notification rule already exists"
+
       # Requires repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
       # Token scope: Account → Workers Scripts: Edit, Account → Account Settings: Read.
       - uses: cloudflare/wrangler-action@v3
