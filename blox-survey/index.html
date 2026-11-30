@@ -140,6 +140,14 @@
   details > summary { cursor: pointer; padding: 12px 16px; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); }
   details pre { margin: 0; padding: 0 16px 16px; max-height: 340px; overflow: auto; font-size: 11px; color: var(--muted); }
   .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 14px; font-size: 10px; color: var(--faint); letter-spacing: .08em; }
+
+  /* ---------- selection ---------- */
+  input[type=checkbox] { accent-color: var(--signal); width: 13px; height: 13px; margin: 0; cursor: pointer; }
+  td.sel { width: 20px; padding-right: 4px; }
+  .selbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; font-size: 11px; color: var(--muted); }
+  .selbar label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+  .picks { max-height: 320px; overflow: auto; }
+  details pre.plan { max-height: 300px; overflow: auto; }
 </style>
 </head>
 <body>
@@ -147,7 +155,7 @@
   <header>
     <div class="mark">
       <h1>Survey</h1>
-      <span class="ver">v0.1</span>
+      <span class="ver">v0.2</span>
     </div>
     <p>Pre-determination, before extraction and before any decision: parse, walk, classify, measure. Compute only — no model, no network, same input, same report. Upload a file to see what the machine can currently name, and what it cannot.</p>
     <div class="legend">
@@ -197,7 +205,7 @@
   </div>
 
   <div class="foot">
-    <span>survey 0.1 · taxonomy <span id="taxver">—</span></span>
+    <span>survey 0.2 · taxonomy <span id="taxver">—</span></span>
     <span>parser: acorn 8.14.0 (vendored)</span>
     <span>api: POST /api/survey</span>
     <span>nothing leaves this page</span>
@@ -209,10 +217,11 @@
   </script>
 
   <script type="module">
-import { survey, VERSION } from './src/survey.js';
+import { VERSION } from './src/survey.js';
 import { surveyAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
 import { ocrPdf } from './src/ocr.js';
+import { buildPlan, extractUnits } from './src/plan.js';
 
 const $ = (id) => document.getElementById(id);
 const zone = $('zone'), fileInput = $('file'), list = $('list'), out = $('out');
@@ -252,10 +261,10 @@ fileInput.addEventListener('change', async () => {
   fileInput.value = '';
 });
 
-$('surveyPaste').addEventListener('click', () => {
+$('surveyPaste').addEventListener('click', async () => {
   const text = $('paste').value;
   if (!text.trim()) return;
-  add('pasted', text);
+  await add('pasted', text);
 });
 
 for (const btn of document.querySelectorAll('[data-sample]')) {
@@ -263,7 +272,7 @@ for (const btn of document.querySelectorAll('[data-sample]')) {
     const path = btn.dataset.sample;
     try {
       const text = await (await fetch(path)).text();
-      add(path.replace(/^\.\.\//, '').replace(/^\.\//, ''), text);
+      await add(path.replace(/^\.\.\//, '').replace(/^\.\//, ''), text);
     } catch (e) {
       out.innerHTML = `<div class="callout fail"><strong>load failed</strong><pre>${esc(path)}\n${esc(e.message)}</pre></div>`;
     }
@@ -288,7 +297,7 @@ async function ingest(files) {
 // touch a binary, and the bytes never leave the tab.
 async function addBinary(name, buffer, kind, runner) {
   // The bytes stay here: OCR renders the pages again, and they never leave the tab.
-  const entry = { name, text: '', report: null, pending: true, kind, buffer };
+  const entry = { name, text: '', report: null, pending: true, kind, buffer, sel: { include: [], exclude: [] }, selOpen: false, selText: '' };
   specimens.unshift(entry);
   selected = 0;
   renderList();
@@ -311,16 +320,23 @@ async function addBinary(name, buffer, kind, runner) {
   render();
 }
 
-function add(name, text) {
-  specimens.unshift({ name, text, report: safe(text, name) });
+async function add(name, text) {
+  const entry = { name, text, report: null, pending: true, kind: 'text', sel: { include: [], exclude: [] }, selOpen: false, selText: '' };
+  specimens.unshift(entry);
   selected = 0;
+  renderList();
+  render();
+
+  entry.report = await safe(text, name);
+  entry.pending = false;
   renderList();
   render();
 }
 
-function safe(text, name) {
+async function safe(text, name) {
   try {
-    return survey(text, { path: name, taxonomy, grammar });
+    // Same dispatcher as an upload, so a paste and a file are surveyed by one code path.
+    return await surveyAny(new TextEncoder().encode(text), { name, taxonomy, grammar });
   } catch (e) {
     return {
       path: name, language: 'unknown', bytes: text.length, ranges: 0,
@@ -546,6 +562,8 @@ function render() {
     parts.push('<div class="sect"><p class="empty">Nothing classifiable was found in this file.</p></div>');
   }
 
+  parts.push(`<div class="sect" id="selSect"></div>`);
+
   parts.push(`<div class="sect" style="display:flex;justify-content:flex-end;padding:10px 16px">
     <button class="ghost" id="copyJson" type="button">copy json</button>
   </div>`);
@@ -553,6 +571,7 @@ function render() {
 
   out.innerHTML = parts.join('');
   lastReport = r;
+  paintSelection();
 
   // OCR is opt-in and on this device: Tesseract runs in the tab, reads only the pages the
   // gate isolated, and the file is never uploaded.
@@ -599,6 +618,152 @@ function render() {
       copy.textContent = `copied ${(text.length / 1024).toFixed(1)} KiB`;
       setTimeout(() => { copy.textContent = 'copy json'; }, 1600);
     });
+  }
+}
+
+/* ------------------------------------------------------------ selection */
+
+// The checkboxes are a rule set, not a list. Every toggle becomes a token — "csv.row",
+// "record", "#12" — carried in include/exclude, which is the same language ?select= takes.
+// So the plan shown here is the plan the API would honour for the same tokens, and the
+// JSON can be handed to the next step without re-stating the choice in prose.
+let lastPlan = null;
+
+function paintSelection() {
+  const s = specimens[selected];
+  const box = document.getElementById('selSect');
+  if (!s || !box) return;
+
+  const r = s.report;
+  const plan = buildPlan(r, s.sel, { taxonomy });
+  lastPlan = plan;
+  const picked = new Set(plan.units.map((unit) => unit.index));
+  const groups = [...new Set(plan.kinds.map((k) => k.group).filter(Boolean))].sort();
+
+  const kindRows = plan.kinds.map((k) => {
+    const token = k.kind ?? '';
+    const cell = token
+      ? `<input type="checkbox" data-token="${esc(token)}" ${k.selected ? 'checked' : ''}${k.selected && k.selected < k.count ? ' data-partial="1"' : ''}>`
+      : '—';
+    return `<tr>
+      <td class="sel">${cell}</td>
+      <td class="kind">${esc(k.kind ?? 'unclaimed')}</td>
+      <td class="n">${esc(k.group ?? '—')}</td>
+      <td class="n" title="${esc(k.definition ?? '')}">${num(k.selected)}/${num(k.count)}</td>
+      <td class="n">${num(k.selectedBytes)} B</td>
+      <td>${token ? `<button class="ghost" data-only="${esc(token)}">only</button>` : ''}</td>
+    </tr>`;
+  }).join('');
+
+  const groupBar = groups.map((group) => {
+    const members = plan.kinds.filter((k) => k.group === group);
+    const on = members.reduce((n, k) => n + k.selected, 0);
+    const all = members.reduce((n, k) => n + k.count, 0);
+    return `<label><input type="checkbox" data-token="${esc(group)}" ${on ? 'checked' : ''}${on && on < all ? ' data-partial="1"' : ''}> ${esc(group)}</label>`;
+  }).join('');
+
+  const unitRows = (r.records ?? []).map((unit) => `<tr>
+      <td class="sel"><input type="checkbox" data-token="#${unit.index}" ${picked.has(unit.index) ? 'checked' : ''}></td>
+      <td class="n">${unit.index}</td>
+      <td class="kind">${esc(unit.kind ?? '—')}</td>
+      <td class="n">${num(unit.start)}</td>
+      <td class="n">${num((unit.end ?? 0) - (unit.start ?? 0))}</td>
+      <td class="h">${esc((unit.head ?? '').slice(0, 60))}</td>
+    </tr>`).join('');
+
+  const tokens = [...plan.selection.include, ...plan.selection.exclude.map((token) => `-${token}`)];
+
+  box.innerHTML = `
+    <h3>extract — what survives <em>— check what the next step should read</em></h3>
+    <div class="callout note">
+      <strong>${num(plan.selected.units)} of ${num(plan.records.considered)} unit(s) · ${num(plan.selected.bytes)} B · plan ${esc(plan.sha)}</strong>
+      ${plan.records.truncated ? `<br>only the first ${num(plan.records.considered)} of ${num(plan.records.available)} range(s) are listed, and the plan says so.` : ''}
+      ${plan.selection.unknown.length ? `<br>unknown token(s): ${esc(plan.selection.unknown.join(', '))}` : ''}
+      <div class="selbar">
+        <button class="ghost" data-all="1" type="button">all</button>
+        <button class="ghost" data-none="1" type="button">none</button>
+        <button class="ghost" data-copy="1" type="button">copy plan</button>
+        <button class="ghost" data-run="1" type="button">extract selected</button>
+        <span>tokens: ${tokens.length ? esc(tokens.join(' ')) : 'everything'}</span>
+      </div>
+    </div>
+    <div class="selbar"><span>groups:</span>${groupBar}</div>
+    <table><tr><th></th><th>kind</th><th>group</th><th>picked</th><th>bytes</th><th></th></tr>${kindRows}</table>
+    <details id="selRecords" ${s.selOpen ? 'open' : ''}><summary>per-unit checkboxes — ${num((r.records ?? []).length)} listed</summary>
+      <div class="picks"><table><tr><th></th><th>#</th><th>kind</th><th>start</th><th>len</th><th>begins</th></tr>${unitRows}</table></div>
+    </details>
+    ${s.selText ? `<details open><summary>extracted text</summary><pre class="plan">${esc(s.selText)}</pre></details>` : ''}
+    <details><summary>plan json</summary><pre class="plan">${esc(JSON.stringify(plan, null, 2))}</pre></details>
+  `;
+
+  for (const el of box.querySelectorAll('input[data-partial]')) el.indeterminate = true;
+
+  const toggle = (token, on) => {
+    const spec = s.sel;
+    if (on) {
+      spec.exclude = spec.exclude.filter((t) => t !== token);
+      if (spec.include.length && !spec.include.includes(token)) spec.include.push(token);
+    } else {
+      // Unchecking the last narrowed token means "nothing", not "everything else": an
+      // empty include list is the other rule, and flipping to it here would select the
+      // rest of the file behind the reader's back.
+      const narrowed = spec.include.length > 0;
+      spec.include = spec.include.filter((t) => t !== token);
+      if (narrowed && spec.include.length === 0) spec.include = ['none'];
+      if (!spec.exclude.includes(token)) spec.exclude.push(token);
+    }
+    s.selText = '';
+    paintSelection();
+  };
+
+  for (const el of box.querySelectorAll('input[data-token]')) {
+    el.addEventListener('change', () => toggle(el.dataset.token, el.checked));
+  }
+  for (const btn of box.querySelectorAll('[data-only]')) {
+    btn.addEventListener('click', () => {
+      s.sel = { include: [btn.dataset.only], exclude: [] };
+      s.selText = '';
+      paintSelection();
+    });
+  }
+  box.querySelector('[data-all]')?.addEventListener('click', () => {
+    s.sel = { include: [], exclude: [] };
+    s.selText = '';
+    paintSelection();
+  });
+  box.querySelector('[data-none]')?.addEventListener('click', () => {
+    s.sel = { include: ['none'], exclude: [] };
+    s.selText = '';
+    paintSelection();
+  });
+  box.querySelector('[data-copy]')?.addEventListener('click', async (event) => {
+    await copyText(JSON.stringify(lastPlan, null, 2));
+    event.target.textContent = 'plan copied';
+    setTimeout(() => { event.target.textContent = 'copy plan'; }, 1500);
+  });
+  box.querySelector('[data-run]')?.addEventListener('click', () => {
+    const cut = extractUnits(s.report, { spec: s.sel, taxonomy, maxChars: 200_000 });
+    s.selText = cut.textAvailable
+      ? cut.units.map((unit) => `#${unit.index} ${unit.kind ?? '—'} [${unit.start}..${unit.end}]\n${unit.text}`).join('\n\n') +
+        (cut.truncated ? '\n\n… truncated at 200,000 characters' : '')
+      : 'this format keeps its text out of the report; use /api/extract to read it';
+    paintSelection();
+  });
+
+  const records = box.querySelector('#selRecords');
+  if (records) records.addEventListener('toggle', () => { s.selOpen = records.open; });
+}
+
+async function copyText(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = value;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
   }
 }
 

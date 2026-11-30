@@ -160,5 +160,8 @@ export async function surveyDocx(data, { path = '', taxonomy, grammar } = {}) {
     `Word document: ${paragraphs.length} paragraph(s), ${headings} heading(s), ${lists} list item(s), ` +
     `${tables} table(s), ${text.length} chars. Every range is one paragraph, so paragraph N, offset M points back at the source.`;
 
+
+  Object.defineProperty(report, 'text', { value: text, enumerable: false, configurable: true });
+
   return retag(report, 'docx');
 }

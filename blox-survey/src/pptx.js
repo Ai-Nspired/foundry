@@ -115,5 +115,8 @@ export async function surveyPptx(data, { path = '', taxonomy, grammar } = {}) {
     `Presentation: ${slides.length} slide(s), ${paragraphs.length} paragraph(s), ${text.length} chars. ` +
     `Every range is one paragraph, so paragraph N, offset M points back at the source; the slide is in pptx.slides.`;
 
+
+  Object.defineProperty(report, 'text', { value: text, enumerable: false, configurable: true });
+
   return retag(report, 'pptx');
 }

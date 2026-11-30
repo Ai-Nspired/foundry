@@ -1,6 +1,21 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "note": "Data, not code. A block kind is a claim about a node. Coverage rises by editing this file, never by touching the engine.",
+  "groups": {
+    "module": "imports and exports: what this file takes from, or gives to, another file",
+    "declaration": "named definitions — functions, classes, bindings",
+    "statement": "executable statements at the top level",
+    "control": "branches and loops: where execution can go next",
+    "rule": "a selector with the declarations that apply to it",
+    "at-rule": "a CSS at-rule, with or without a block",
+    "trivia": "comments: authorship and intent, not behaviour",
+    "prolog": "doctype and declarations before the document body",
+    "content": "text a reader is meant to read",
+    "structure": "headings, keys and labels that organise the content",
+    "embedded": "script or style carried inside a document",
+    "code": "a fenced code block, quoted rather than executed",
+    "record": "one data row: the unit a table is counted in"
+  },
   "languages": {
     "js": {
       "kinds": [

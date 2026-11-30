@@ -137,5 +137,8 @@ export async function surveyXlsx(data, { path = '', taxonomy, grammar } = {}) {
     `Excel workbook: ${sheets.length} sheet(s), ${report.csv?.rows ?? 0} row(s), ${text.length} chars. ` +
     `Every range is one row, so row N, offset M points back at the source; each sheet's row span is in xlsx.sheets.`;
 
+
+  Object.defineProperty(report, 'text', { value: text, enumerable: false, configurable: true });
+
   return report;
 }

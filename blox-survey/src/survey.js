@@ -13,7 +13,7 @@ import { hash } from './hash.js';
 import { buildUnits } from './grammar.js';
 import { buildTree, unitOf } from './tree.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 // A file we claim a grammar for gets structure. Anything else gets text, which is
 // honest: it still yields exact ranges, just no understanding of the format.
@@ -482,6 +482,7 @@ function surveyCsv(source, tax, path, alias = null) {
       chars: text.length,
       nonSpace: text.replace(/\s+/g, '').length,
       cells: row.cells.length,
+      hash: hash(text),
       // Offsets only. What is in a cell is extraction's job, not the survey's.
       cellOffsets: row.cells.map((cell) => ({ start: cell.start, end: cell.end, quoted: cell.quoted })),
       head: text.replace(/\s+/g, ' ').trim().slice(0, 90),
@@ -586,12 +587,17 @@ function finish(source, language, path, ranges, extra = {}) {
 
   // One record list for every shape. pdf.pages, csv.records and docx.records are the same
   // idea under three names; this is the one a caller has to learn.
+  // `hash` is over the unit's own text, not the file: it lets a caller cite a span and
+  // prove later that the same bytes came back, and it is what makes two surveys diffable
+  // by content instead of by line number.
   const records = ranges.slice(0, 1000).map((r, i) => ({
     index: i + 1,
     unit,
     start: r.start,
     end: r.end,
     kind: r.kind ?? null,
+    group: r.group ?? null,
+    hash: hash(source.slice(r.start, r.end)),
     head: source.slice(r.start, Math.min(r.end, r.start + 72)).replace(/\s+/g, ' ').trim(),
   }));
 
@@ -610,7 +616,14 @@ function finish(source, language, path, ranges, extra = {}) {
     kindBytes,
     // Every range, so a caller can cite an offset back to a page or a line. Capped so a
     // large file cannot turn the report into a megabyte of JSON.
-    rangeList: ranges.slice(0, 1000).map((r) => ({ start: r.start, end: r.end, kind: r.kind, name: r.name ?? null })),
+    rangeList: ranges.slice(0, 1000).map((r) => ({
+      start: r.start,
+      end: r.end,
+      kind: r.kind,
+      group: r.group ?? null,
+      name: r.name ?? null,
+      hash: hash(source.slice(r.start, r.end)),
+    })),
     anonymousCount: anonymous.length,
     anonymous: anonymous.slice(0, 50),
     records,

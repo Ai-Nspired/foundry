@@ -34,14 +34,16 @@ export async function surveyObject(env, key) {
   if (!object) throw new Error(`object not found: ${key}`);
 
   const data = await object.arrayBuffer();
-  const name = nameOf(key);
+  // Keys are content-addressed now, so the original filename lives in metadata. Falling
+  // back to the key keeps objects written before that change surveyable.
+  const name = object.customMetadata?.name || nameOf(key);
   // pdf.js transfers the buffer to its worker, detaching it, so take the size from R2
   // rather than reading data.byteLength after the parse.
   const bytes = object.size ?? data.byteLength;
 
   const report = await surveyAny(data, { name, taxonomy, grammar });
 
-  return { report, bytes };
+  return { report, bytes, name };
 }
 
 export async function processKey(env, key) {
@@ -58,7 +60,7 @@ export async function processKey(env, key) {
   }
 
   try {
-    const { report, bytes } = await surveyObject(env, key);
+    const { report, bytes, name } = await surveyObject(env, key);
     const { empty, weak, ocr, status } = scanPages(report);
 
     const answer = {
@@ -77,6 +79,14 @@ export async function processKey(env, key) {
 
     await env.BUCKET.put(answerKey(key), JSON.stringify(answer), {
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      // Listed by /api/jobs without parsing the whole report: a head is enough to say
+      // whether a key is queued, done or failed.
+      customMetadata: {
+        status,
+        ok: 'true',
+        ms: String(answer.ms),
+        name,
+      },
     });
 
     return answer;
@@ -90,6 +100,12 @@ export async function processKey(env, key) {
     };
     await env.BUCKET.put(answerKey(key), JSON.stringify(answer), {
       httpMetadata: { contentType: 'application/json; charset=utf-8' },
+      customMetadata: {
+        status: 'failed',
+        ok: 'false',
+        ms: String(answer.ms),
+        error: answer.error.slice(0, 900),
+      },
     });
     throw error;
   }

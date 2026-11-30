@@ -6,20 +6,33 @@
 //
 //   curl --data-binary @file.pdf \
 //     'https://<host>/api/survey?name=file.pdf' | jq .report.pdf
+//
+// Four rules hold across every route here:
+//   * an error always carries a stable `code` as well as a message, so a client branches
+//     on the code and shows the message;
+//   * a report can be trimmed on the wire (`?limit=`, `?units=0`) without being re-read;
+//   * coverage can be made a hard gate (`?min_coverage=`) instead of a number a caller
+//     has to remember to check;
+//   * selection is the same token language everywhere: kind, group, `#index`, `#from-to`.
 
 import { VERSION } from '../src/survey.js';
 import { surveyAny, ACCEPTS } from '../src/ingest.js';
-import { processKey, readAnswer, isJob } from './pipeline.js';
+import { processKey, readAnswer, answerKey, isJob, ANSWER_SUFFIX } from './pipeline.js';
 import { scanPages } from '../src/ocr-gate.js';
+import { buildPlan, parseSelection, trimReport, textSummary, diffReports, extractUnits } from '../src/plan.js';
 import taxonomy from '../src/taxonomy.json';
 import grammar from '../src/grammar.json';
 
 const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_DIFF_BYTES = 4 * 1024 * 1024;
+const MAX_TEXT_CHARS = 2_000_000;
+const MAX_UNITS = 1000;
+const INBOX_PREFIX = 'by-hash/';
 
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'content-type',
+  'access-control-allow-headers': 'content-type, authorization',
 };
 
 function json(body, status = 200) {
@@ -29,23 +42,99 @@ function json(body, status = 200) {
   });
 }
 
+function text(body, status = 200) {
+  return new Response(body, {
+    status,
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...CORS },
+  });
+}
+
+// `code` is the contract; `error` is for the human reading the terminal.
+function fail(code, error, status = 400, extra = {}) {
+  return json({ ok: false, code, error, ...extra }, status);
+}
+
 // Optional gate. With no SURVEY_TOKEN set the API behaves exactly as before, so nothing
-// breaks; set the secret and every write requires `Authorization: Bearer <token>`. Worth
-// doing before handing the URL to anything that runs unattended: /api/upload writes into
-// the bucket, and an open endpoint is somebody else's storage bill.
+// breaks; set the secret and every route that reads or writes the bucket requires
+// `Authorization: Bearer <token>`.
 function denied(request, env) {
   if (!env.SURVEY_TOKEN) return null;
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
   const want = env.SURVEY_TOKEN;
-  if (given.length !== want.length) return json({ error: 'unauthorized' }, 401);
+  if (given.length !== want.length) return fail('E_UNAUTHORIZED', 'unauthorized', 401);
 
   let diff = 0;
   for (let i = 0; i < want.length; i += 1) diff |= given.charCodeAt(i) ^ want.charCodeAt(i);
-  return diff === 0 ? null : json({ error: 'unauthorized' }, 401);
+  return diff === 0 ? null : fail('E_UNAUTHORIZED', 'unauthorized', 401);
 }
 
 function safeName(name) {
   return String(name).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'upload';
+}
+
+function intParam(url, name, fallback, min, max) {
+  const raw = url.searchParams.get(name);
+  if (raw == null || raw === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
+function wantsText(request) {
+  const accept = request.headers.get('accept') ?? '';
+  return /text\/plain/i.test(accept) && !/text\/html/i.test(accept);
+}
+
+async function sha256Hex(data) {
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function readBody(request, limit) {
+  const declared = Number(request.headers.get('content-length') ?? 0);
+  if (declared > limit) return { error: fail('E_TOO_LARGE', `body too large: ${declared} B, limit ${limit} B`, 413) };
+
+  let data;
+  try {
+    data = await request.arrayBuffer();
+  } catch (e) {
+    return { error: fail('E_BODY', `could not read body: ${e.message}`, 400) };
+  }
+
+  if (!data.byteLength) return { error: fail('E_EMPTY', 'empty body: send the file bytes', 400) };
+  if (data.byteLength > limit) return { error: fail('E_TOO_LARGE', `body too large: ${data.byteLength} B, limit ${limit} B`, 413) };
+  return { data };
+}
+
+// Coverage as a gate rather than a number to remember to read. Returns the refusal, or
+// nothing when the file meets the floor.
+function belowFloor(report, url, payload) {
+  const floor = Number(url.searchParams.get('min_coverage') ?? NaN);
+  if (!Number.isFinite(floor)) return null;
+  if (report.coverage.pct >= floor) return null;
+  return json({
+    ...payload,
+    ok: false,
+    code: 'E_COVERAGE',
+    error: `coverage ${report.coverage.pct}% is below the ${floor}% floor`,
+    minCoverage: floor,
+  }, 422);
+}
+
+async function sideOf(env, value, fallbackName) {
+  if (value == null) throw new Error('each side is required');
+  if (typeof value === 'string') {
+    return surveyAny(new TextEncoder().encode(value), { name: fallbackName, taxonomy, grammar });
+  }
+  if (value.key) {
+    const answer = await readAnswer(env, value.key);
+    if (!answer?.report) throw new Error(`no finished survey for key: ${value.key}`);
+    return answer.report;
+  }
+  if (typeof value.text === 'string') {
+    return surveyAny(new TextEncoder().encode(value.text), { name: value.name || fallbackName, taxonomy, grammar });
+  }
+  throw new Error('each side is a { key } or a { text, name }');
 }
 
 export default {
@@ -79,96 +168,235 @@ export default {
         ok: true,
         service: 'survey',
         version: VERSION,
+        build: env.BUILD_SHA || null,
         accepts: ACCEPTS,
         maxBytes: MAX_BYTES,
         auth: Boolean(env.SURVEY_TOKEN),
+        selection: {
+          tokens: ['kind', 'group', '#index', '#from-to', 'all', 'none'],
+          negate: 'prefix a token with - to exclude it',
+          where: '?select= on /api/survey and /api/extract, or in the page',
+        },
+        limits: { units: MAX_UNITS, textChars: MAX_TEXT_CHARS, diffBytes: MAX_DIFF_BYTES },
         routes: {
           'POST /api/survey': 'bytes in, report out, parsed in the request',
+          'POST /api/extract': 'bytes in, selected units with their text out',
           'POST /api/upload': 'bytes in, 202 queued; consumer parses via R2 + Queue',
           'GET /api/result?key=': 'the stored answer for a queued key',
+          'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
+          'POST /api/diff': 'two surveys in (key or text), structural changes out',
         },
       });
     }
 
-    // Async door: store, enqueue, return immediately. This is the one to use when the
-    // caller cannot hold a connection open, and it is what R2 event notifications feed.
+    // Async door: store, enqueue, return immediately. The key is the content hash, so
+    // sending the same bytes twice costs one parse, not two.
     if (url.pathname === '/api/upload') {
-      if (request.method !== 'POST') return json({ error: 'POST the file bytes as the request body' }, 405);
+      if (request.method !== 'POST') return fail('E_METHOD', 'POST the file bytes as the request body', 405);
       const blocked = denied(request, env);
       if (blocked) return blocked;
 
-      const data = await request.arrayBuffer();
-      if (!data.byteLength) return json({ error: 'empty body: send the file bytes' }, 400);
-      if (data.byteLength > MAX_BYTES) return json({ error: `body too large: ${data.byteLength} B, limit ${MAX_BYTES} B` }, 413);
+      const body = await readBody(request, MAX_BYTES);
+      if (body.error) return body.error;
 
       const name = safeName(url.searchParams.get('name') || request.headers.get('x-filename') || 'upload');
-      const key = `inbox/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${name}`;
+      const sha = await sha256Hex(body.data);
+      const key = `${INBOX_PREFIX}${sha}`;
+      const poll = `/api/result?key=${encodeURIComponent(key)}`;
 
-      await env.BUCKET.put(key, data, {
-        httpMetadata: { contentType: 'application/octet-stream' },
-        customMetadata: { name, uploadedAt: new Date().toISOString() },
-      });
+      // A finished answer is the cache. The same bytes under a different filename are the
+      // same survey, so this returns the existing one instead of paying for it again.
+      let existing = null;
+      try {
+        existing = await readAnswer(env, key);
+      } catch {
+        // An unreadable answer is not a reason to refuse the upload.
+      }
+      if (existing?.ok) {
+        return json({ ok: true, key, name, sha256: sha, status: 'answered', cached: true, poll }, 200);
+      }
+
+      const head = await env.BUCKET.head(key);
+      if (!head) {
+        await env.BUCKET.put(key, body.data, {
+          httpMetadata: { contentType: 'application/octet-stream' },
+          customMetadata: { name, sha256: sha, uploadedAt: new Date().toISOString() },
+        });
+      }
 
       await env.JOBS.send({ key, name, source: 'api' });
-
-      return json(
-        { ok: true, key, status: 'queued', poll: `/api/result?key=${encodeURIComponent(key)}` },
-        202,
-      );
+      return json({ ok: true, key, name, sha256: sha, status: 'queued', poll }, 202);
     }
 
     // Read back what the consumer produced.
     if (url.pathname === '/api/result') {
+      const blocked = denied(request, env);
+      if (blocked) return blocked;
+
       const key = url.searchParams.get('key');
-      if (!key) return json({ error: 'pass ?key= exactly as returned by /api/upload' }, 400);
+      if (!key) return fail('E_KEY', 'pass ?key= exactly as returned by /api/upload', 400);
+      if (key.endsWith(ANSWER_SUFFIX)) return fail('E_KEY', 'that is an answer key; pass the input key instead', 400);
 
       const answer = await readAnswer(env, key);
       if (answer) return json(answer);
 
       const source = await env.BUCKET.head(key);
-      if (!source) return json({ error: `no such job: ${key}` }, 404);
+      if (!source) return fail('E_NOT_FOUND', `no such job: ${key}`, 404);
 
       return json({ ok: true, key, status: 'queued', note: 'the consumer has not written a result yet' }, 202);
+    }
+
+    // What is in the inbox, without keeping every key on the calling side. One list call
+    // returns inputs and answers together; the answer's metadata says how it ended.
+    if (url.pathname === '/api/jobs') {
+      const blocked = denied(request, env);
+      if (blocked) return blocked;
+      if (request.method !== 'GET') return fail('E_METHOD', 'GET /api/jobs', 405);
+
+      const prefix = url.searchParams.get('prefix') || INBOX_PREFIX;
+      const limit = intParam(url, 'limit', 25, 1, 100);
+      const cursor = url.searchParams.get('cursor') || undefined;
+
+      const listed = await env.BUCKET.list({ prefix, limit: limit * 2, cursor, include: ['customMetadata'] });
+      const inputs = listed.objects.filter((object) => !object.key.endsWith(ANSWER_SUFFIX)).slice(0, limit);
+
+      const jobs = await Promise.all(inputs.map(async (object) => {
+        const answer = await env.BUCKET.head(answerKey(object.key));
+        const meta = answer?.customMetadata ?? {};
+        return {
+          key: object.key,
+          name: meta.name || object.customMetadata?.name || object.key.split('/').pop(),
+          bytes: object.size,
+          uploaded: object.uploaded ? new Date(object.uploaded).toISOString() : null,
+          status: meta.status || (answer ? 'answered' : 'queued'),
+          ms: meta.ms ? Number(meta.ms) : null,
+          error: meta.error || null,
+          sha256: object.customMetadata?.sha256 || null,
+          result: `/api/result?key=${encodeURIComponent(object.key)}`,
+        };
+      }));
+
+      return json({
+        ok: true,
+        prefix,
+        cursor: listed.truncated ? listed.cursor : null,
+        truncated: Boolean(listed.truncated),
+        jobs,
+      });
+    }
+
+    // Two surveys, compared by unit content. Each side is a finished key or pasted text,
+    // so this works on two queued files, two pastes, or one of each.
+    if (url.pathname === '/api/diff') {
+      const blocked = denied(request, env);
+      if (blocked) return blocked;
+      if (request.method !== 'POST') return fail('E_METHOD', 'POST { a, b } — a key or { text, name } on each side', 405);
+
+      const keyA = url.searchParams.get('keyA');
+      const keyB = url.searchParams.get('keyB');
+
+      let a = keyA ? { key: keyA } : null;
+      let b = keyB ? { key: keyB } : null;
+
+      if (!a || !b) {
+        const body = await readBody(request, MAX_DIFF_BYTES);
+        if (body.error) return body.error;
+        let parsed;
+        try {
+          parsed = JSON.parse(new TextDecoder().decode(body.data));
+        } catch (e) {
+          return fail('E_BODY', `body is not JSON: ${e.message}`, 400);
+        }
+        a = a ?? parsed.a;
+        b = b ?? parsed.b;
+      }
+
+      try {
+        const left = await sideOf(env, a, 'a.txt');
+        const right = await sideOf(env, b, 'b.txt');
+        return json({ ok: true, diff: diffReports(left, right) });
+      } catch (e) {
+        return fail('E_DIFF', String((e && e.message) || e), 400);
+      }
     }
 
     const guarded = denied(request, env);
     if (guarded) return guarded;
 
-    if (url.pathname !== '/api/survey') return json({ error: 'not found', paths: ['/api/health', '/api/survey', '/api/upload', '/api/result'] }, 404);
-    if (request.method !== 'POST') return json({ error: 'POST the file bytes as the request body' }, 405);
-
-    const declared = Number(request.headers.get('content-length') ?? 0);
-    if (declared > MAX_BYTES) return json({ error: `body too large: ${declared} B, limit ${MAX_BYTES} B` }, 413);
-
-    let data;
-    try {
-      data = await request.arrayBuffer();
-    } catch (e) {
-      return json({ error: `could not read body: ${e.message}` }, 400);
+    const routes = ['/api/survey', '/api/extract'];
+    if (!routes.includes(url.pathname)) {
+      return fail('E_ROUTE', `no route ${url.pathname}`, 404, { paths: ['/api/health', ...routes, '/api/upload', '/api/result', '/api/jobs', '/api/diff'] });
     }
+    if (request.method !== 'POST') return fail('E_METHOD', 'POST the file bytes as the request body', 405);
 
-    if (!data.byteLength) return json({ error: 'empty body: send the file bytes' }, 400);
-    if (data.byteLength > MAX_BYTES) return json({ error: `body too large: ${data.byteLength} B, limit ${MAX_BYTES} B` }, 413);
+    const body = await readBody(request, MAX_BYTES);
+    if (body.error) return body.error;
 
     const name = url.searchParams.get('name') || (request.headers.get('x-filename') ?? '') || 'upload';
 
+    let report;
     try {
-      const report = await surveyAny(data, { name, taxonomy, grammar });
+      report = await surveyAny(body.data, { name, taxonomy, grammar });
+    } catch (e) {
+      return fail('E_PARSE', String((e && e.message) || e), 500, { path: name });
+    }
 
-      // Same gate as the queue consumer, so a file surveyed through this door reports the
-      // same status, the same pages, and the same OCR decision as one sent through R2.
-      const gate = scanPages(report);
+    // Same gate as the queue consumer, so a file surveyed through this door reports the
+    // same status, the same pages, and the same OCR decision as one sent through R2.
+    const gate = scanPages(report);
+    // No ?limit means no trimming: the engine's own 1,000-unit cap still applies.
+    const limit = url.searchParams.has('limit') ? intParam(url, 'limit', MAX_UNITS, 0, MAX_UNITS) : null;
+    const units = url.searchParams.get('units') !== '0';
 
-      return json({
+    if (url.pathname === '/api/survey') {
+      const payload = {
         ok: true,
         status: gate.status,
         emptyPages: gate.empty,
         weakPages: gate.weak,
         ocrPages: gate.ocr,
-        report,
-      });
-    } catch (e) {
-      return json({ ok: false, error: String((e && e.message) || e), path: name }, 500);
+        report: trimReport(report, { limit, units }),
+      };
+
+      const refused = belowFloor(report, url, payload);
+      if (refused) return refused;
+      if (wantsText(request)) return text(textSummary(payload));
+      return json(payload);
     }
+
+    // /api/extract: the plan and the text of every selected unit, in one answer. This is
+    // the seam the next step reads — ranges alone still leave the caller slicing strings.
+    const spec = parseSelection(url.searchParams.get('select') || url.searchParams.get('include') || '');
+    const extracted = extractUnits(report, {
+      spec,
+      taxonomy,
+      maxChars: MAX_TEXT_CHARS,
+      limit: Math.min(limit || MAX_UNITS, MAX_UNITS),
+    });
+
+    const payload = {
+      ok: true,
+      status: gate.status,
+      ocrPages: gate.ocr,
+      format: report.language,
+      name,
+      selectable: { kinds: Object.keys(report.kinds ?? {}), groups: [...new Set(buildPlan(report, null, { taxonomy }).kinds.map((kind) => kind.group).filter(Boolean))] },
+      textAvailable: extracted.textAvailable,
+      ...(url.searchParams.get('text') === '0' ? { plan: extracted.plan, units: extracted.plan.units, chars: 0, truncated: false } : extracted),
+    };
+
+    if (extracted.plan.selection.unknown.length) {
+      return fail(
+        'E_SELECT',
+        `unknown kind or group: ${extracted.plan.selection.unknown.join(', ')}`,
+        400,
+        { selectable: payload.selectable },
+      );
+    }
+
+    const refused = belowFloor(report, url, payload);
+    if (refused) return refused;
+    if (wantsText(request)) return text(textSummary(payload) + `selected: ${extracted.plan.selected.units} unit(s), ${extracted.plan.selected.bytes} B · sha ${extracted.plan.sha}\n`);
+    return json(payload);
   },
 };
