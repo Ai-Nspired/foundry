@@ -48,6 +48,16 @@ export async function surveyObject(env, key) {
 export async function processKey(env, key) {
   const started = Date.now();
 
+  // An upload both enqueues explicitly and trips the bucket's object-create rule, so the
+  // same key can arrive here twice. A finished answer means the work is done; a failure
+  // is deliberately not skipped, because that is what a retry is for.
+  try {
+    const existing = await readAnswer(env, key);
+    if (existing?.ok) return existing;
+  } catch {
+    // An unreadable answer is not a reason to stop: fall through and write a fresh one.
+  }
+
   try {
     const { report, bytes } = await surveyObject(env, key);
     const emptyPages = report.pdf?.emptyPages ?? [];
