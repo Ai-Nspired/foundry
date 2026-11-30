@@ -9,6 +9,7 @@
 // pages that come back empty are candidates for it later.
 
 import { survey } from '../src/survey.js';
+import { scanPages } from '../src/ocr-gate.js';
 import { surveyPdf, looksLikePdf } from '../src/pdf.js';
 import { pdfLib } from './pdf-runtime.js';
 import taxonomy from '../src/taxonomy.json';
@@ -16,25 +17,7 @@ import grammar from '../src/grammar.json';
 
 export const ANSWER_SUFFIX = '.survey.json';
 
-// The fast text check. A page counts as text only if it carries a real amount of it:
-// scanned pages routinely come back with a stray page number or a glyph, so "not empty"
-// is not the same as "has a text layer". Pages below this are sent to OCR instead of
-// being quietly accepted as read.
-export const MIN_PAGE_CHARS = 24;
-
-function scanPages(report) {
-  const pages = report.pdf?.pages ?? [];
-  const empty = [];
-  const weak = [];
-
-  for (const page of pages) {
-    const meaningful = page.nonSpace ?? page.chars ?? 0;
-    if (meaningful === 0) empty.push(page.index);
-    else if (meaningful < MIN_PAGE_CHARS) weak.push(page.index);
-  }
-
-  return { empty, weak, ocr: [...empty, ...weak].sort((a, b) => a - b) };
-}
+export { MIN_PAGE_CHARS } from '../src/ocr-gate.js';
 
 export const answerKey = (key) => `${key}${ANSWER_SUFFIX}`;
 
@@ -80,8 +63,7 @@ export async function processKey(env, key) {
 
   try {
     const { report, bytes } = await surveyObject(env, key);
-    const { empty, weak, ocr } = scanPages(report);
-    const status = ocr.length ? 'needs-ocr' : 'done';
+    const { empty, weak, ocr, status } = scanPages(report);
 
     const answer = {
       ok: true,

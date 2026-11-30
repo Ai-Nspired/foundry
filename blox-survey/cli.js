@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { survey, VERSION } from './src/survey.js';
 import { surveyPdf, looksLikePdf } from './src/pdf.js';
+import { scanPages } from './src/ocr-gate.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
 const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.meta.url), 'utf8'));
@@ -57,7 +58,9 @@ for (const r of reports) {
   }
 
   if (r.pdf) {
-    console.log(`  pdf: ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted${r.pdf.emptyPages.length ? ` · no text layer on page(s) ${r.pdf.emptyPages.join(', ')}` : ''}`);
+    const gate = scanPages(r);
+    console.log(`  pdf: ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted`);
+    console.log(`  ocr: ${gate.status}${gate.ocr.length ? ` · page(s) ${gate.ocr.join(', ')} — empty ${gate.empty.join(', ') || 'none'}, weak ${gate.weak.join(', ') || 'none'}` : ''}`);
   }
 
   const c = r.coverage;

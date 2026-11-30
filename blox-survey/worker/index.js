@@ -11,6 +11,7 @@ import { survey, VERSION } from '../src/survey.js';
 import { surveyPdf, looksLikePdf } from '../src/pdf.js';
 import { pdfLib } from './pdf-runtime.js';
 import { processKey, readAnswer, isJob } from './pipeline.js';
+import { scanPages } from '../src/ocr-gate.js';
 import taxonomy from '../src/taxonomy.json';
 import grammar from '../src/grammar.json';
 
@@ -157,7 +158,18 @@ export default {
         ? await surveyPdf(data, { path: name, taxonomy, grammar, lib: pdfLib() })
         : survey(new TextDecoder('utf-8').decode(data), { path: name, taxonomy, grammar });
 
-      return json({ ok: true, report });
+      // Same gate as the queue consumer, so a file surveyed through this door reports the
+      // same status, the same pages, and the same OCR decision as one sent through R2.
+      const gate = scanPages(report);
+
+      return json({
+        ok: true,
+        status: gate.status,
+        emptyPages: gate.empty,
+        weakPages: gate.weak,
+        ocrPages: gate.ocr,
+        report,
+      });
     } catch (e) {
       return json({ ok: false, error: String((e && e.message) || e), path: name }, 500);
     }

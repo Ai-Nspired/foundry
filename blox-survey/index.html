@@ -207,6 +207,7 @@
 <script type="module">
 import { survey, VERSION } from './src/survey.js';
 import { surveyPdf, looksLikePdf } from './src/pdf.js';
+import { scanPages } from './src/ocr-gate.js';
 
 const $ = (id) => document.getElementById(id);
 const zone = $('zone'), fileInput = $('file'), list = $('list'), out = $('out');
@@ -362,6 +363,9 @@ function render() {
     return;
   }
 
+  // Same gate the API and the queue consumer use, so the page cannot disagree with them
+  // about which pages need OCR.
+  const gate = scanPages(r);
   const displayBytes = r.pdf?.fileBytes ?? r.bytes;
   $('pathLabel').textContent = `${r.language} · ${kib(displayBytes)}`;
 
@@ -372,6 +376,7 @@ function render() {
     <div class="metric"><div class="k">ranges</div><div class="v">${num(r.ranges)}</div></div>
     <div class="metric"><div class="k">coverage</div><div class="v">${r.coverage.pct}<small>%</small></div></div>
     ${r.pdf ? `<div class="metric"><div class="k">pages</div><div class="v">${num(r.pdf.pageCount)}</div></div>` : ''}
+    ${r.pdf ? `<div class="metric"><div class="k">ocr</div><div class="v ${gate.ocr.length ? '' : 'pass'}">${gate.ocr.length ? esc(gate.ocr.join(', ')) : 'none'}</div></div>` : ''}
     <div class="metric"><div class="k">round-trip</div><div class="v ${r.selftest?.pass ? 'pass' : 'fail'}">${r.selftest?.pass ? 'PASS' : 'FAIL'}</div></div>
   </div>`);
 
@@ -406,7 +411,12 @@ function render() {
       <table><tr><th>page</th><th>chars</th><th>text begins</th></tr>${
         r.pdf.pages.map((p) => `<tr><td class="n">${p.index}</td><td class="n">${num(p.chars)}</td><td class="h">${esc(p.head) || '—'}</td></tr>`).join('')
       }</table>
-      ${r.pdf.emptyPages.length ? `<div class="callout warn" style="margin-top:10px"><strong>no text layer</strong>page(s) ${r.pdf.emptyPages.join(', ')} returned nothing — scans need OCR, which does not exist yet.</div>` : ''}
+      ${gate.ocr.length
+        ? `<div class="callout warn" style="margin-top:10px"><strong>needs ocr — page(s) ${gate.ocr.join(', ')}</strong>${
+            gate.empty.length ? `${gate.empty.length} page(s) returned no text at all (${gate.empty.join(', ')}). ` : ''
+          }${gate.weak.length ? `${gate.weak.length} page(s) fell under ${gate.minPageChars} non-whitespace characters (${gate.weak.join(', ')}). ` : ''
+          }These are the only pages an OCR pass would read.</div>`
+        : '<div class="callout" style="margin-top:10px"><strong>every page has a text layer</strong>nothing here needs OCR.</div>'}
     </div>`);
   }
 
