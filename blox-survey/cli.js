@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+// survey — compute-only pre-determination: parse, walk, classify, measure.
+//   node cli.js <file...>          human report
+//   node cli.js --json <file...>   machine report
+
+import { readFileSync } from 'node:fs';
+import { survey, VERSION } from './src/survey.js';
+
+const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
+
+const args = process.argv.slice(2);
+const asJson = args.includes('--json');
+const files = args.filter((a) => !a.startsWith('--'));
+
+if (!files.length) {
+  console.error('usage: node cli.js [--json] <file...>');
+  process.exit(2);
+}
+
+const reports = files.map((file) => {
+  const source = readFileSync(file, 'utf8');
+  return survey(source, { path: file, taxonomy });
+});
+
+if (asJson) {
+  process.stdout.write(JSON.stringify({ version: VERSION, reports }, null, 2) + '\n');
+  process.exit(gate(reports));
+}
+
+const bar = (pct) => {
+  const filled = Math.round((pct / 100) * 24);
+  return '[' + '#'.repeat(filled) + '-'.repeat(24 - filled) + ']';
+};
+
+const num = (n) => n.toLocaleString('en-US');
+
+for (const r of reports) {
+  console.log('');
+  console.log(`${r.path}   ${r.language}   ${num(r.bytes)} B   ${num(r.ranges)} ranges`);
+
+  if (r.parseError) {
+    console.log(`  PARSE FAILED  ${r.parseError.message}`);
+    if (r.parseError.line != null) {
+      console.log(`  at line ${r.parseError.line}:${r.parseError.column}  (offset ${r.parseError.pos})`);
+    }
+    if (r.parseError.excerpt) console.log(`  > ${r.parseError.excerpt}`);
+    console.log(`  tokens seen before the failure: ${num(r.tokens ?? 0)}`);
+  }
+
+  const c = r.coverage;
+  console.log(`  coverage ${String(c.pct).padStart(5)}%  ${bar(c.pct)}  claimed ${num(c.claimed)}  unclaimed ${num(c.unclaimed)}  trivia ${num(c.trivia)}`);
+  console.log(`  round-trip ${r.selftest.pass ? 'PASS' : 'FAIL'}  h=${r.selftest.inputHash}${r.selftest.vacuous ? '  (vacuous: no ranges)' : ''}  drift ${r.selftest.drift}`);
+
+  const kinds = Object.entries(r.kinds).sort((a, b) => b[1] - a[1]);
+  if (kinds.length) {
+    console.log('  kinds: ' + kinds.map(([k, n]) => `${k}×${n}`).join('  '));
+  }
+
+  if (r.unresolved?.length) {
+    console.log(`  unresolved edges (${r.unresolved.length}): ` +
+      r.unresolved.slice(0, 8).map((u) => `${u.name}×${u.count}`).join('  '));
+  }
+
+  if (r.unknownTags?.length) {
+    console.log(`  unknown tags (${r.unknownTags.length}): ${r.unknownTags.join(', ')}`);
+  }
+
+  if (r.truncated?.length) {
+    console.log(`  TRUNCATED (${r.truncated.length}): a quote never closed, so the following bytes sit inside that tag`);
+    for (const t of r.truncated.slice(0, 3)) {
+      console.log(`    ${String(t.start).padStart(6)}..${String(t.end).padStart(6)}  ${t.type} <${t.name}>  ${t.unclaimedReason}`);
+    }
+  }
+
+  if (r.anonymous?.length) {
+    console.log(`  unclaimed ranges (${r.anonymousCount}):`);
+    for (const a of r.anonymous.slice(0, 5)) {
+      console.log(`    ${String(a.start).padStart(6)}..${String(a.end).padStart(6)}  ${a.type.padEnd(12)} ${a.head.slice(0, 58)}`);
+      if (a.reason) console.log(`      why: ${a.reason}`);
+    }
+  }
+
+  for (const child of r.children ?? []) {
+    const cc = child.report.coverage;
+    console.log(`  └ ${child.host} @${num(child.base)}  ${child.report.language}  coverage ${cc.pct}%  ranges ${num(child.report.ranges)}  round-trip ${child.report.selftest.pass ? 'PASS' : 'FAIL'}`);
+    if (child.report.unresolved?.length) {
+      console.log(`      unresolved: ${child.report.unresolved.slice(0, 6).map((u) => u.name).join(', ')}`);
+    }
+    if (child.report.parseError) {
+      console.log(`      PARSE FAILED: ${child.report.parseError.message}`);
+    }
+  }
+}
+
+console.log('');
+exitAfterGate(reports);
+
+// The gate is narrow on purpose: it fails only when the extractor's own ranges stop
+// round-tripping. Findings in the surveyed files (a truncated tag, a script that will
+// not parse) are reported but do not block a static deploy.
+function gate(reports) {
+  return reports.every((r) => r.selftest?.pass) ? 0 : 1;
+}
+
+function exitAfterGate(reports) {
+  const broken = reports.filter((r) => !r.selftest?.pass);
+  if (broken.length) {
+    console.error(`gate FAILED: ${broken.map((r) => r.path).join(', ')} did not round-trip`);
+  } else {
+    console.error(`gate PASS: ${reports.length} file(s) round-tripped`);
+  }
+  process.exit(broken.length ? 1 : 0);
+}

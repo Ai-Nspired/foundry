@@ -1,0 +1,69 @@
+name: deploy
+
+# Push to main runs the survey gate and then redeploys the Worker.
+# Pull requests run the gate only — nothing is deployed from a branch.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: survey gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # Compute only: parse, walk, classify, then rebuild every file from its ranges and
+      # compare hashes. No dependencies to install, no model, no network.
+      - name: round-trip selftest on the repository's own files
+        run: node blox-survey/cli.js index.html code-blox.html code-blox-js.html
+
+      - name: keep the report as a build artifact
+        if: always()
+        run: node blox-survey/cli.js --json index.html code-blox.html code-blox-js.html > survey-report.json || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: survey-report
+          path: survey-report.json
+
+  deploy:
+    name: deploy to cloudflare
+    needs: gate
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # Allowlist build: only files named in the script reach ./public, so .git, CI
+      # config and the reference clone cannot be published even if ignore rules fail.
+      - name: assemble public/
+        run: node scripts/build-public.mjs
+
+      # Requires repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+      # Token scope: Account → Workers Scripts: Edit, Account → Account Settings: Read.
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.169.1"
+          command: deploy --config wrangler.jsonc

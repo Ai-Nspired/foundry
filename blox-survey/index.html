@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Survey — pre-determination before extraction</title>
+<style>
+  * { box-sizing: border-box; }
+  :root {
+    --ink: #0a0a0b;
+    --panel: #101012;
+    --panel-2: #16161a;
+    --line: rgba(255, 255, 255, 0.09);
+    --line-strong: rgba(255, 255, 255, 0.18);
+    --text: #ececee;
+    --muted: #8b8f97;
+    --faint: #5c6067;
+    --signal: #ff6b35;
+    --pass: #3ddc84;
+    --fail: #ff4d4d;
+    --warn: #f5c451;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--ink);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell { max-width: 1560px; margin: 0 auto; padding: 22px 22px 48px; }
+
+  /* ---------- header ---------- */
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--line-strong); }
+  .mark { display: flex; align-items: baseline; gap: 10px; }
+  .mark h1 { margin: 0; font-size: 21px; letter-spacing: 0.32em; font-weight: 500; text-transform: uppercase; }
+  .mark .ver { font-size: 10px; color: var(--faint); letter-spacing: 0.1em; }
+  header p { margin: 0; color: var(--muted); font-size: 12px; max-width: 62ch; }
+  .legend { margin-left: auto; display: flex; gap: 16px; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+  .legend b { color: var(--muted); font-weight: 500; }
+
+  /* ---------- layout ---------- */
+  .grid { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 18px; margin-top: 18px; }
+  @media (max-width: 1020px) { .grid { grid-template-columns: 1fr; } }
+  .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+  .panel { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .panel-h { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .panel-h h2 { margin: 0; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  .panel-h .count { font-size: 10px; color: var(--faint); }
+  .panel-b { padding: 14px; }
+
+  /* ---------- drop zone ---------- */
+  .zone {
+    border: 1px dashed var(--line-strong);
+    border-radius: 10px;
+    padding: 26px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+    background: var(--panel-2);
+  }
+  .zone:hover, .zone.over { border-color: var(--signal); background: rgba(255, 107, 53, 0.06); }
+  .zone strong { display: block; font-size: 12px; font-weight: 500; letter-spacing: 0.04em; }
+  .zone span { display: block; margin-top: 6px; font-size: 10.5px; color: var(--faint); }
+  .zone .plus { font-size: 18px; color: var(--signal); line-height: 1; }
+  input[type=file] { display: none; }
+
+  .samples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .samples span { font-size: 10px; color: var(--faint); letter-spacing: .1em; text-transform: uppercase; width: 100%; }
+  .ghost {
+    font-family: inherit; font-size: 11px; padding: 4px 9px; border-radius: 6px;
+    border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer;
+  }
+  .ghost:hover { border-color: var(--line-strong); color: var(--text); }
+
+  /* ---------- specimen list ---------- */
+  ul.specimens { list-style: none; margin: 0; padding: 0; max-height: 42vh; overflow: auto; }
+  ul.specimens:empty::after { content: "nothing loaded"; display: block; padding: 14px 4px; color: var(--faint); font-size: 11px; }
+  .spec {
+    width: 100%; text-align: left; font-family: inherit; font-size: 12px; cursor: pointer;
+    display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 10px; align-items: center;
+    padding: 9px 14px; background: transparent; border: 0; border-bottom: 1px solid var(--line); color: var(--text);
+  }
+  .spec:last-child { border-bottom: 0; }
+  .spec:hover { background: var(--panel-2); }
+  .spec[aria-current="true"] { background: var(--panel-2); box-shadow: inset 2px 0 0 var(--signal); }
+  .spec .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spec .pct { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .dot.pass { background: var(--pass); }
+  .dot.fail { background: var(--fail); }
+  .dot.warn { background: var(--warn); }
+
+  /* ---------- report ---------- */
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); border-bottom: 1px solid var(--line); }
+  .metric { padding: 14px 16px; border-right: 1px solid var(--line); }
+  .metric:last-child { border-right: 0; }
+  .metric .k { font-size: 9.5px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--faint); }
+  .metric .v { font-size: 22px; margin-top: 5px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+  .metric .v.pass { color: var(--pass); }
+  .metric .v.fail { color: var(--fail); }
+  .metric .v small { font-size: 11px; color: var(--faint); margin-left: 4px; letter-spacing: 0; }
+
+  .gauge { padding: 12px 16px 14px; border-bottom: 1px solid var(--line); }
+  .gauge .bar { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+  .gauge .bar i { display: block; height: 100%; background: var(--signal); }
+  .gauge .split { display: flex; justify-content: space-between; margin-top: 7px; font-size: 10.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+  .sect { padding: 16px; border-bottom: 1px solid var(--line); }
+  .sect:last-child { border-bottom: 0; }
+  .sect h3 { margin: 0 0 10px; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+  .sect h3 em { font-style: normal; color: var(--faint); letter-spacing: 0.04em; text-transform: none; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th { text-align: left; font-weight: 500; color: var(--faint); padding: 0 8px 6px 0; border-bottom: 1px solid var(--line); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; }
+  td { padding: 6px 8px 6px 0; border-bottom: 1px solid rgba(255,255,255,0.045); vertical-align: top; }
+  td.n { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.h { color: var(--muted); overflow-wrap: anywhere; }
+  td.why { color: var(--warn); font-size: 10.5px; }
+  td.kind { color: var(--text); }
+
+  .callout { border-radius: 8px; padding: 12px 14px; font-size: 11.5px; }
+  .callout.fail { background: rgba(255, 77, 77, 0.07); border: 1px solid rgba(255, 77, 77, 0.35); }
+  .callout.fail strong { color: var(--fail); font-weight: 600; display: block; margin-bottom: 5px; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+  .callout pre { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #ffb3b3; font-size: 11px; }
+  .callout.warn { background: rgba(245, 196, 81, 0.06); border: 1px solid rgba(245, 196, 81, 0.3); }
+  .callout.warn strong { color: var(--warn); font-weight: 600; display: block; margin-bottom: 4px; font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+
+  .child { margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+  .child .ch { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; font-size: 11px; color: var(--muted); }
+  .child .ch b { color: var(--text); font-weight: 500; }
+  .empty { color: var(--faint); font-size: 11.5px; padding: 26px 16px; }
+  details { border-top: 1px solid var(--line); }
+  details > summary { cursor: pointer; padding: 12px 16px; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); }
+  details pre { margin: 0; padding: 0 16px 16px; max-height: 340px; overflow: auto; font-size: 11px; color: var(--muted); }
+  .foot { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 14px; font-size: 10px; color: var(--faint); letter-spacing: .08em; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="mark">
+      <h1>Survey</h1>
+      <span class="ver">v0.1</span>
+    </div>
+    <p>Pre-determination, before extraction and before any decision: parse, walk, classify, measure. Compute only — no model, no network, same input, same report. Upload a file to see what the machine can currently name, and what it cannot.</p>
+    <div class="legend">
+      <span><b>ranges</b> not reprint</span>
+      <span><b>coverage</b> taxonomy fit</span>
+      <span><b>round-trip</b> hash gate</span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="col">
+      <section class="panel">
+        <div class="panel-h"><h2>specimens</h2><span class="count" id="count">0</span></div>
+        <div class="panel-b">
+          <div class="zone" id="zone" role="button" tabindex="0" aria-label="Upload files">
+            <div class="plus">+</div>
+            <strong>drop files, or click</strong>
+            <span>html · css · js · mjs · json · anything textual</span>
+          </div>
+          <input type="file" id="file" multiple accept=".html,.htm,.css,.js,.mjs,.cjs,.jsx,.ts,.tsx,.json,.txt,.xml,.svg,.md">
+          <div class="samples">
+            <span>repo samples</span>
+            <button class="ghost" data-sample="../code-blox-js.html">code-blox-js.html</button>
+            <button class="ghost" data-sample="../code-blox.html">code-blox.html</button>
+            <button class="ghost" data-sample="../index.html">index.html</button>
+            <button class="ghost" data-sample="./src/survey.js">survey.js</button>
+          </div>
+        </div>
+        <ul class="specimens" id="list"></ul>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h"><h2>paste</h2></div>
+        <div class="panel-b">
+          <textarea id="paste" spellcheck="false" placeholder="…or paste source here" style="width:100%;min-height:110px;resize:vertical;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;color:var(--text);font-family:inherit;font-size:11.5px;padding:10px;"></textarea>
+          <div class="samples"><button class="ghost" id="surveyPaste">survey pasted</button></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="panel">
+        <div class="panel-h"><h2>report</h2><span class="count" id="pathLabel">—</span></div>
+        <div id="out"><p class="empty">No specimen selected. The report appears here.</p></div>
+      </section>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>survey 0.1 · taxonomy <span id="taxver">—</span></span>
+    <span>parser: acorn 8.14.0 (vendored)</span>
+    <span>nothing leaves this page</span>
+  </div>
+</div>
+
+<script type="module">
+import { survey, VERSION } from './src/survey.js';
+
+const $ = (id) => document.getElementById(id);
+const zone = $('zone'), fileInput = $('file'), list = $('list'), out = $('out');
+
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const num = (n) => Number(n ?? 0).toLocaleString('en-US');
+const kib = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`);
+
+let taxonomy = null;
+const specimens = [];
+let selected = 0;
+
+try {
+  taxonomy = await (await fetch('./src/taxonomy.json')).json();
+  $('taxver').textContent = taxonomy?.version ?? 'unavailable';
+} catch {
+  $('taxver').textContent = 'unavailable';
+  out.innerHTML = '<p class="empty">taxonomy.json could not be loaded — serve this page over http, do not open the file directly.</p>';
+}
+
+/* ---------------------------------------------------------------- input */
+
+zone.addEventListener('click', () => fileInput.click());
+zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); } });
+zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
+zone.addEventListener('dragleave', () => zone.classList.remove('over'));
+zone.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  zone.classList.remove('over');
+  await ingest([...e.dataTransfer.files]);
+});
+fileInput.addEventListener('change', async () => {
+  await ingest([...fileInput.files]);
+  fileInput.value = '';
+});
+
+$('surveyPaste').addEventListener('click', () => {
+  const text = $('paste').value;
+  if (!text.trim()) return;
+  add('pasted', text);
+});
+
+for (const btn of document.querySelectorAll('[data-sample]')) {
+  btn.addEventListener('click', async () => {
+    const path = btn.dataset.sample;
+    try {
+      const text = await (await fetch(path)).text();
+      add(path.replace(/^\.\.\//, '').replace(/^\.\//, ''), text);
+    } catch (e) {
+      out.innerHTML = `<div class="callout fail"><strong>load failed</strong><pre>${esc(path)}\n${esc(e.message)}</pre></div>`;
+    }
+  });
+}
+
+async function ingest(files) {
+  for (const f of files) {
+    try {
+      add(f.name, await f.text());
+    } catch (e) {
+      out.innerHTML = `<div class="callout fail"><strong>read failed</strong><pre>${esc(f.name)}\n${esc(e.message)}</pre></div>`;
+    }
+  }
+}
+
+function add(name, text) {
+  specimens.unshift({ name, text, report: safe(text, name) });
+  selected = 0;
+  renderList();
+  render();
+}
+
+function safe(text, name) {
+  try {
+    return survey(text, { path: name, taxonomy });
+  } catch (e) {
+    return {
+      path: name, language: 'unknown', bytes: text.length, ranges: 0,
+      coverage: { claimed: 0, unclaimed: 0, trivia: text.length, pct: 0 },
+      kinds: {}, kindBytes: {}, anonymous: [], anonymousCount: 0,
+      selftest: { pass: false, drift: 0, inputHash: '-', outputHash: '-' },
+      complete: false, error: e.message,
+    };
+  }
+}
+
+/* ----------------------------------------------------------------- list */
+
+function renderList() {
+  $('count').textContent = String(specimens.length);
+  list.innerHTML = specimens.map((s, i) => {
+    const r = s.report;
+    const state = !r.selftest?.pass ? 'fail' : r.parseError ? 'warn' : r.coverage.pct < 100 ? 'warn' : 'pass';
+    return `<li><button class="spec" data-i="${i}" aria-current="${i === selected}">
+      <span class="dot ${state}"></span>
+      <span class="name">${esc(s.name)}</span>
+      <span class="pct">${r.coverage.pct}%</span>
+    </button></li>`;
+  }).join('');
+
+  for (const el of list.querySelectorAll('.spec')) {
+    el.addEventListener('click', () => { selected = Number(el.dataset.i); renderList(); render(); });
+  }
+}
+
+/* --------------------------------------------------------------- report */
+
+function render() {
+  const s = specimens[selected];
+  if (!s) {
+    out.innerHTML = '<p class="empty">No specimen selected.</p>';
+    return;
+  }
+  const r = s.report;
+  $('pathLabel').textContent = `${r.language} · ${kib(r.bytes)}`;
+
+  const parts = [];
+  parts.push(`<div class="metrics">
+    <div class="metric"><div class="k">language</div><div class="v">${esc(r.language)}</div></div>
+    <div class="metric"><div class="k">bytes</div><div class="v">${num(r.bytes)}</div></div>
+    <div class="metric"><div class="k">ranges</div><div class="v">${num(r.ranges)}</div></div>
+    <div class="metric"><div class="k">coverage</div><div class="v">${r.coverage.pct}<small>%</small></div></div>
+    <div class="metric"><div class="k">round-trip</div><div class="v ${r.selftest?.pass ? 'pass' : 'fail'}">${r.selftest?.pass ? 'PASS' : 'FAIL'}</div></div>
+  </div>`);
+
+  parts.push(`<div class="gauge">
+    <div class="bar"><i style="width:${r.coverage.pct}%"></i></div>
+    <div class="split">
+      <span>claimed ${num(r.coverage.claimed)}</span>
+      <span>unclaimed ${num(r.coverage.unclaimed)}</span>
+      <span>trivia ${num(r.coverage.trivia)}</span>
+      <span>h ${esc(r.selftest?.inputHash ?? '-')}${r.selftest?.vacuous ? ' (vacuous)' : ''} · drift ${num(r.selftest?.drift)}</span>
+    </div>
+  </div>`);
+
+  if (r.parseError) {
+    parts.push(`<div class="sect"><div class="callout fail">
+      <strong>parse failed — nothing classified</strong>
+      ${esc(r.parseError.message)}
+      ${r.parseError.line != null ? `<pre>line ${r.parseError.line}:${r.parseError.column} · offset ${r.parseError.pos}</pre>` : ''}
+      ${r.parseError.excerpt ? `<pre>&gt; ${esc(r.parseError.excerpt)}</pre>` : ''}
+      ${r.tokens != null ? `<pre>tokens seen before the failure: ${num(r.tokens)}</pre>` : ''}
+    </div></div>`);
+  } else if (r.error) {
+    parts.push(`<div class="sect"><div class="callout fail"><strong>survey threw</strong>${esc(r.error)}</div></div>`);
+  }
+
+  const kinds = Object.entries(r.kinds ?? {}).sort((a, b) => b[1] - a[1]);
+  if (kinds.length) {
+    parts.push(`<div class="sect"><h3>kinds <em>— what the taxonomy claimed</em></h3>
+      <table><tr><th>kind</th><th>count</th><th>bytes</th></tr>${
+        kinds.map(([k, n]) => `<tr><td class="kind">${esc(k)}</td><td class="n">${num(n)}</td><td class="n">${num(r.kindBytes?.[k])}</td></tr>`).join('')
+      }</table></div>`);
+  }
+
+  if (r.anonymous?.length) {
+    parts.push(`<div class="sect"><h3>unclaimed <em>— ${num(r.anonymousCount)} range(s), each one a taxonomy gap</em></h3>
+      <table><tr><th>start</th><th>len</th><th>type</th><th>head</th><th>why</th></tr>${
+        r.anonymous.map((a) => `<tr>
+          <td class="n">${a.start}</td>
+          <td class="n">${a.end - a.start}</td>
+          <td class="n">${esc(a.type)}${a.name ? ' · ' + esc(a.name) : ''}</td>
+          <td class="h">${esc(a.head.slice(0, 52))}</td>
+          <td class="why">${esc(a.reason ?? '')}</td>
+        </tr>`).join('')
+      }</table></div>`);
+  }
+
+  if (r.truncated?.length) {
+    parts.push(`<div class="sect"><div class="callout warn"><strong>truncated structure</strong>
+      ${esc(r.truncated.map((t) => `<${t.name}> at ${t.start}..${t.end}`).join(', '))}
+      — a quote opened and never closed, so everything after it sits inside that tag.</div></div>`);
+  }
+
+  if (r.unresolved?.length) {
+    parts.push(`<div class="sect"><h3>unresolved edges <em>— ${num(r.unresolved.length)} name(s) read from outside</em></h3>
+      <table><tr><th>name</th><th>reads</th><th>first at</th></tr>${
+        r.unresolved.slice(0, 40).map((u) => `<tr><td class="kind">${esc(u.name)}</td><td class="n">${num(u.count)}</td><td class="n">${num(u.first)}</td></tr>`).join('')
+      }</table></div>`);
+  }
+
+  if (r.unknownTags?.length) {
+    parts.push(`<div class="sect"><h3>unknown tags</h3><p class="h">${esc(r.unknownTags.join(', '))}</p></div>`);
+  }
+
+  for (const child of r.children ?? []) {
+    parts.push(`<div class="sect"><h3>embedded &lt;${esc(child.host)}&gt; <em>@ ${num(child.base)}</em></h3>${inner(child.report)}</div>`);
+  }
+
+  if (!kinds.length && !r.anonymous?.length && !r.parseError) {
+    parts.push('<div class="sect"><p class="empty">Nothing classifiable was found in this file.</p></div>');
+  }
+
+  parts.push(`<details><summary>raw report</summary><pre>${esc(JSON.stringify(r, null, 2))}</pre></details>`);
+
+  out.innerHTML = parts.join('');
+}
+
+function inner(r) {
+  const bits = [`<div class="ch"><b>${esc(r.language)}</b><span>${num(r.bytes)} B</span><span>coverage ${r.coverage.pct}%</span><span>ranges ${num(r.ranges)}</span><span>round-trip ${r.selftest?.pass ? 'PASS' : 'FAIL'}</span></div>`];
+  if (r.parseError) bits.push(`<div class="callout fail" style="margin-top:8px">${esc(r.parseError.message)}${r.parseError.line != null ? ` — line ${r.parseError.line}:${r.parseError.column}` : ''}</div>`);
+  if (r.unresolved?.length) bits.push(`<div class="ch" style="margin-top:8px"><span>unresolved: ${esc(r.unresolved.slice(0, 12).map((u) => u.name).join(', '))}</span></div>`);
+  const kinds = Object.entries(r.kinds ?? {}).sort((a, b) => b[1] - a[1]);
+  if (kinds.length) bits.push(`<div class="ch"><span>${esc(kinds.map(([k, n]) => `${k}×${n}`).join('  '))}</span></div>`);
+  return bits.join('');
+}
+</script>
+</body>
+</html>

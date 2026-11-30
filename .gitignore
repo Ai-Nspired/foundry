@@ -1,0 +1,4 @@
+# Assembled by scripts/build-public.mjs, rebuilt on every deploy.
+public/
+.wrangler/
+node_modules/

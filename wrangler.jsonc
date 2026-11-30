@@ -1,0 +1,16 @@
+{
+  // Assets-only Worker: no `main`, so nothing runs per request. Cloudflare serves the
+  // files and bills no request units.
+  //
+  // `directory` is the built allowlist from scripts/build-public.mjs, never the repo
+  // root — that keeps .git, CI config and the reference clone out of the upload by
+  // construction rather than by ignore rules.
+  "name": "blox",
+  "compatibility_date": "2026-11-30",
+  "assets": {
+    "directory": "./public",
+    // auto-trailing-slash is the default; named here because /blox-survey/ resolving to
+    // blox-survey/index.html depends on it.
+    "html_handling": "auto-trailing-slash"
+  }
+}
