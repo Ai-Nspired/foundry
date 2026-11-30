@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "note": "Data, not code. A block kind is a claim about a node. Coverage rises by editing this file, never by touching the engine.",
   "languages": {
     "js": {
@@ -78,6 +78,20 @@
       "kinds": [
         { "kind": "csv.header", "node": "header", "group": "structure" },
         { "kind": "csv.row", "node": "row", "group": "record" }
+      ]
+    },
+    "xlsx": {
+      "note": "A sheet is rows of cells, so the row is the unit — the same unit a CSV uses, with its own kinds so the two never blur together.",
+      "kinds": [
+        { "kind": "xlsx.header", "node": "header", "group": "structure" },
+        { "kind": "xlsx.row", "node": "row", "group": "record" }
+      ]
+    },
+    "pptx": {
+      "note": "A paragraph is the unit; the slide is the container the tree pass groups them under.",
+      "kinds": [
+        { "kind": "pptx.title", "node": "block", "group": "structure" },
+        { "kind": "pptx.body", "node": "block", "group": "content" }
       ]
     },
     "docx": {

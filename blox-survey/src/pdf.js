@@ -4,6 +4,7 @@
 // second copy for the browser, so the page, the CLI and the Worker cannot drift apart.
 
 import { survey } from './survey.js';
+import { retag } from './tree.js';
 import { extractWithUnpdf } from './extract.js';
 
 export function looksLikePdf(bytes, name = '') {
@@ -46,5 +47,5 @@ export async function surveyPdf(data, { path = '', taxonomy, grammar } = {}) {
     `PDF text layer: ${pageCount} page(s), ${text.length} chars. Every range is cited against the extracted text, ` +
     `so page N, offset M points back at the source.`;
 
-  return report;
+  return retag(report, 'pdf');
 }

@@ -10,6 +10,7 @@
 import { survey } from './survey.js';
 import { parseText } from './lex-text.js';
 import { readZip } from './unzip.js';
+import { buildTree, retag } from './tree.js';
 
 export function looksLikeDocx(bytes, name = '') {
   if (/\.docx$/i.test(String(name))) return true;
@@ -151,9 +152,13 @@ export async function surveyDocx(data, { path = '', taxonomy, grammar } = {}) {
     paragraph: paragraphs.findIndex((p) => range.start >= p.start && range.start < p.end) + 1 || null,
   }));
 
+  // The paragraph levels only exist now, so the tree is rebuilt with them: headings
+  // contain what follows them.
+  report.tree = buildTree(report.rangeList, 'docx', { docx: report.docx });
+
   report.note =
     `Word document: ${paragraphs.length} paragraph(s), ${headings} heading(s), ${lists} list item(s), ` +
     `${tables} table(s), ${text.length} chars. Every range is one paragraph, so paragraph N, offset M points back at the source.`;
 
-  return report;
+  return retag(report, 'docx');
 }

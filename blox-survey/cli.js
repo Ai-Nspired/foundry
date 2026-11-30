@@ -4,9 +4,8 @@
 //   node cli.js --json <file...>   machine report
 
 import { readFileSync } from 'node:fs';
-import { survey, VERSION } from './src/survey.js';
-import { surveyPdf, looksLikePdf } from './src/pdf.js';
-import { surveyDocx, looksLikeDocx } from './src/docx.js';
+import { VERSION } from './src/survey.js';
+import { surveyAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
@@ -14,6 +13,7 @@ const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.met
 
 const args = process.argv.slice(2);
 const asJson = args.includes('--json');
+const plain = args.includes('--plain');
 const files = args.filter((a) => !a.startsWith('--'));
 
 if (!files.length) {
@@ -26,13 +26,9 @@ if (!files.length) {
 const reports = [];
 for (const file of files) {
   const bytes = readFileSync(file);
-  if (looksLikePdf(bytes, file)) {
-    reports.push(await surveyPdf(bytes, { path: file, taxonomy, grammar }));
-  } else if (looksLikeDocx(bytes, file)) {
-    reports.push(await surveyDocx(bytes, { path: file, taxonomy, grammar }));
-  } else {
-    reports.push(survey(bytes.toString('utf8'), { path: file, taxonomy, grammar }));
-  }
+  const report = await surveyAny(bytes, { name: file, taxonomy, grammar });
+  if (plain) delete report.tree;
+  reports.push(report);
 }
 
 if (asJson) {
@@ -73,7 +69,15 @@ for (const r of reports) {
     const d = r.docx;
     console.log(`  docx: ${d.kept} of ${d.paragraphs} paragraph(s) · ${d.headings} heading(s) · ${d.lists} list item(s) · ${d.tables} table(s) · ${num(d.extractedChars)} chars extracted`);
   }
-  if (r.csv) {
+  if (r.xlsx) {
+    const x = r.xlsx;
+    console.log(`  xlsx: ${x.sheetCount} sheet(s) · ${num(x.rows)} row(s) · sheets ${x.sheets.map((s) => `${s.name}[${num(s.rows)}]`).join(', ')}`);
+  }
+  if (r.pptx) {
+    const p = r.pptx;
+    console.log(`  pptx: ${p.slideCount} slide(s) · ${num(p.paragraphs)} paragraph(s) · first ${JSON.stringify(p.titles[0] ?? null)}`);
+  }
+  if (r.csv && !r.xlsx) {
     const c = r.csv;
     console.log(`  csv: ${c.rows} row(s) · ${c.delimiterName} separated · ${c.columns.length} column(s)${c.headerDetected ? ' (header)' : ''}${c.ragged.length ? ` · ragged ${c.ragged.length}` : ''}`);
   }
@@ -85,6 +89,16 @@ for (const r of reports) {
   const kinds = Object.entries(r.kinds).sort((a, b) => b[1] - a[1]);
   if (kinds.length) {
     console.log('  kinds: ' + kinds.map(([k, n]) => `${k}×${n}`).join('  '));
+  }
+
+  // Pass 2, collapsed: consecutive nodes of the same depth and kind become one line, so
+  // eight hundred rows do not print eight hundred times.
+  if (r.tree) {
+    console.log(`  tree: ${r.tree.unit} unit · depth ${r.tree.maxDepth} · ${num(r.tree.edges)} edge(s) · ${r.tree.roots} root(s)`);
+    for (const group of r.tree.summary.slice(0, 12)) {
+      console.log(`    ${'  '.repeat(group.depth)}${group.kind ?? 'unclaimed'} ×${num(group.count)}${group.count > 1 ? ` (${group.from}–${group.to})` : ''}`);
+    }
+    if (r.tree.summary.length > 12) console.log(`    … ${r.tree.summary.length - 12} more group(s)`);
   }
 
   if (r.unresolved?.length) {

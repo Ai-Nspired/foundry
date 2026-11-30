@@ -210,8 +210,7 @@
 
   <script type="module">
 import { survey, VERSION } from './src/survey.js';
-import { surveyPdf, looksLikePdf } from './src/pdf.js';
-import { surveyDocx, looksLikeDocx } from './src/docx.js';
+import { surveyAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
 
 const $ = (id) => document.getElementById(id);
@@ -274,13 +273,10 @@ async function ingest(files) {
   for (const f of files) {
     try {
       const buffer = await f.arrayBuffer();
-      if (looksLikePdf(buffer, f.name)) {
-        await addBinary(f.name, buffer, 'pdf', surveyPdf);
-      } else if (looksLikeDocx(buffer, f.name)) {
-        await addBinary(f.name, buffer, 'docx', surveyDocx);
-      } else {
-        add(f.name, new TextDecoder('utf-8').decode(buffer));
-      }
+      // One dispatcher for every format: the page no longer knows which extractor a file
+      // needs, it just hands over the bytes.
+      const ext = (/\.([a-z0-9]+)$/i.exec(f.name) ?? [null, 'file'])[1].toLowerCase();
+      await addBinary(f.name, buffer, ext, surveyAny);
     } catch (e) {
       out.innerHTML = `<div class="callout fail"><strong>read failed</strong><pre>${esc(f.name)}\n${esc(e.message)}</pre></div>`;
     }
@@ -297,7 +293,7 @@ async function addBinary(name, buffer, kind, runner) {
   render();
 
   try {
-    entry.report = await runner(buffer, { path: name, taxonomy, grammar });
+    entry.report = await runner(buffer, { name, path: name, taxonomy, grammar });
   } catch (e) {
     entry.report = {
       path: name, language: kind, bytes: buffer.byteLength, ranges: 0,
@@ -441,18 +437,49 @@ function render() {
 
   if (r.csv) {
     const c = r.csv;
+    // Eight hundred rows is not a report, it is a dump. Long files show a sample; the
+    // tree section below is where the shape of the whole thing is summarised.
+    const shown = c.records.length > 40 ? c.records.slice(0, 15) : c.records;
     parts.push(`<div class="sect"><h3>rows <em>— ${num(c.rows)} row(s) · ${esc(c.delimiterName)} separated${c.headerDetected ? ' · header detected' : ''}</em></h3>
       ${c.columns.length ? `<p class="h">columns: ${c.columns.map((name) => esc(name)).join(' · ')}</p>` : ''}
       <table><tr><th>row</th><th>chars</th><th>cells</th><th>row begins</th></tr>${
-        c.records.map((p) => `<tr><td class="n">${p.index}</td><td class="n">${num(p.chars)}</td><td class="n">${p.cells}</td><td class="h">${esc(p.head) || '—'}</td></tr>`).join('')
+        shown.map((p) => `<tr><td class="n">${p.index}</td><td class="n">${num(p.chars)}</td><td class="n">${p.cells}</td><td class="h">${esc(p.head) || '—'}</td></tr>`).join('')
       }</table>
-      ${c.rows > c.records.length ? `<p class="h">showing the first ${num(c.records.length)} of ${num(c.rows)} rows.</p>` : ''}
+      ${c.records.length > shown.length
+        ? `<p class="h">showing ${num(shown.length)} of ${num(c.rows)} rows — the tree below collapses the rest into runs.</p>`
+        : (c.rows > c.records.length ? `<p class="h">showing the first ${num(c.records.length)} of ${num(c.rows)} rows.</p>` : '')}
       ${c.ragged.length
         ? `<div class="callout warn" style="margin-top:10px"><strong>ragged — ${c.ragged.length} row(s) do not match the header</strong>${
             c.ragged.slice(0, 12).map((x) => `row ${x.index} has ${x.cells}`).join(', ')
           }${c.ragged.length > 12 ? ` and ${c.ragged.length - 12} more` : ''}.</div>`
         : (c.columns.length ? '<div class="callout" style="margin-top:10px"><strong>every row matches the header</strong>no ragged records.</div>' : '')}
       ${c.unterminatedQuote ? '<div class="callout fail" style="margin-top:10px"><strong>unterminated quote</strong>a quote opened and never closed, so the rest of the file sits inside one field.</div>' : ''}
+    </div>`);
+  }
+
+  if (r.xlsx) {
+    const x = r.xlsx;
+    parts.push(`<div class="sect"><h3>sheets <em>— ${num(x.sheetCount)} sheet(s) · ${num(x.rows)} row(s) · ${num(x.extractedChars)} chars extracted</em></h3>
+      <table><tr><th>sheet</th><th>rows</th><th>cells</th><th>chars</th></tr>${
+        x.sheets.map((s) => `<tr><td class="kind">${esc(s.name)}</td><td class="n">${num(s.rows)}</td><td class="n">${s.cells}</td><td class="n">${num(s.end - s.start)}</td></tr>`).join('')
+      }</table></div>`);
+  }
+
+  if (r.pptx) {
+    const p = r.pptx;
+    parts.push(`<div class="sect"><h3>slides <em>— ${num(p.slideCount)} slide(s) · ${num(p.paragraphs)} paragraph(s) · ${num(p.extractedChars)} chars extracted</em></h3>
+      <table><tr><th>slide</th><th>paragraphs</th><th>title</th></tr>${
+        p.slides.map((s) => `<tr><td class="n">${s.index}</td><td class="n">${num(s.paragraphs)}</td><td class="h">${esc(s.title ?? '—') || '—'}</td></tr>`).join('')
+      }</table></div>`);
+  }
+
+  if (r.tree?.summary?.length) {
+    const t = r.tree;
+    parts.push(`<div class="sect"><h3>tree — pass 2 <em>— ${esc(t.unit)} unit · depth ${t.maxDepth} · ${num(t.edges)} edge(s) · ${t.roots} root(s)</em></h3>
+      <table><tr><th>depth</th><th>kind</th><th>runs</th><th>count</th></tr>${
+        t.summary.slice(0, 40).map((g) => `<tr><td class="n">${g.depth}</td><td class="kind">${esc(g.kind ?? 'unclaimed')}</td><td class="n">${g.from === g.to ? g.from : `${g.from}–${g.to}`}</td><td class="n">${num(g.count)}</td></tr>`).join('')
+      }</table>
+      ${t.summaryTruncated ? `<p class="h">summary truncated at ${num(t.summary.length)} runs.</p>` : ''}
     </div>`);
   }
 

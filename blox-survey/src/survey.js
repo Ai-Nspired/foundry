@@ -11,6 +11,7 @@ import { parseCsv, looksLikeHeader, cellValue, DELIMITER_NAMES } from './lex-csv
 import { walk } from './walk.js';
 import { hash } from './hash.js';
 import { buildUnits } from './grammar.js';
+import { buildTree, unitOf } from './tree.js';
 
 export const VERSION = '0.1.0';
 
@@ -105,7 +106,7 @@ function looksBinary(source) {
   return sample.length > 0 && control / sample.length > 0.02;
 }
 
-export function survey(source, { language, path = '', taxonomy, grammar, hints } = {}) {
+export function survey(source, { language, path = '', taxonomy, grammar, hints, alias, plain } = {}) {
   if (looksBinary(source)) {
     const report = finish(source, 'binary', path, [], {
       binary: true,
@@ -124,7 +125,7 @@ export function survey(source, { language, path = '', taxonomy, grammar, hints }
   else if (lang === 'html') report = surveyHtml(source, taxonomy, path);
   else if (lang === 'md') report = surveyMarkdown(source, taxonomy, path);
   else if (lang === 'json') report = surveyJson(source, taxonomy, path);
-  else if (lang === 'csv') report = surveyCsv(source, taxonomy, path);
+  else if (lang === 'csv') report = surveyCsv(source, taxonomy, path, alias);
   else report = surveyText(source, taxonomy, path, hints);
 
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
@@ -145,6 +146,10 @@ export function survey(source, { language, path = '', taxonomy, grammar, hints }
 
   report.version = VERSION;
   report.taxonomyVersion = taxonomy?.version ?? null;
+
+  // Pass 2 is optional: --plain / plain:true omits the tree entirely.
+  if (plain) delete report.tree;
+
   return report;
 }
 
@@ -445,9 +450,12 @@ function surveyJson(source, tax, path) {
   });
 }
 
-function surveyCsv(source, tax, path) {
+function surveyCsv(source, tax, path, alias = null) {
   const parsed = parseCsv(source);
-  const byNode = new Map((tax?.languages?.csv?.kinds ?? []).map((k) => [k.node, k]));
+  // An .xlsx is surveyed with the CSV unit but must not claim CSV kinds, so the caller
+  // names the language whose kinds it wants.
+  const kinds = tax?.languages?.[alias ?? 'csv']?.kinds ?? [];
+  const byNode = new Map(kinds.map((k) => [k.node, k]));
 
   const headerDetected = looksLikeHeader(parsed.rows[0], source);
   const columns = headerDetected ? parsed.rows[0].cells.map((cell) => cellValue(source, cell)) : [];
@@ -484,7 +492,7 @@ function surveyCsv(source, tax, path) {
     ? parsed.rows.filter((row) => row.cells.length !== columns.length).map((row) => ({ index: row.index, cells: row.cells.length }))
     : [];
 
-  const report = finish(source, 'csv', path, ranges, {
+  const report = finish(source, alias ?? 'csv', path, ranges, {
     csv: {
       delimiter: parsed.delimiter,
       delimiterName: DELIMITER_NAMES[parsed.delimiter] ?? 'custom',
@@ -573,6 +581,20 @@ function finish(source, language, path, ranges, extra = {}) {
       head: source.slice(r.start, Math.min(r.end, r.start + 72)).replace(/\s+/g, ' ').trim(),
     }));
 
+  const { plain: _plain, ...rest } = extra;
+  const unit = unitOf(language);
+
+  // One record list for every shape. pdf.pages, csv.records and docx.records are the same
+  // idea under three names; this is the one a caller has to learn.
+  const records = ranges.slice(0, 1000).map((r, i) => ({
+    index: i + 1,
+    unit,
+    start: r.start,
+    end: r.end,
+    kind: r.kind ?? null,
+    head: source.slice(r.start, Math.min(r.end, r.start + 72)).replace(/\s+/g, ' ').trim(),
+  }));
+
   const report = {
     path,
     language,
@@ -591,9 +613,13 @@ function finish(source, language, path, ranges, extra = {}) {
     rangeList: ranges.slice(0, 1000).map((r) => ({ start: r.start, end: r.end, kind: r.kind, name: r.name ?? null })),
     anonymousCount: anonymous.length,
     anonymous: anonymous.slice(0, 50),
+    records,
+    recordsTruncated: ranges.length > records.length,
+    // Containment, and the collapsed summary of it: how many of what, under what.
+    tree: buildTree(ranges, language, rest),
     selftest: reassemble(source, ranges),
     complete: !extra.parseError,
-    ...extra,
+    ...rest,
   };
 
   return report;
