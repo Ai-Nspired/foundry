@@ -70,6 +70,9 @@ export async function extractPdf(data, { vendorBase, lib: injected } = {}) {
       start,
       end: text.length,
       chars: pageText.length,
+      // The OCR gate looks at this, not at chars: a scanned page usually still yields a
+      // stray page number, so a non-zero length proves nothing about a text layer.
+      nonSpace: pageText.replace(/\s+/g, '').length,
       head: pageText.replace(/\s+/g, ' ').trim().slice(0, 90),
     });
     if (index < doc.numPages) text += '\n\n';

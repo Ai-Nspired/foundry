@@ -16,6 +16,26 @@ import grammar from '../src/grammar.json';
 
 export const ANSWER_SUFFIX = '.survey.json';
 
+// The fast text check. A page counts as text only if it carries a real amount of it:
+// scanned pages routinely come back with a stray page number or a glyph, so "not empty"
+// is not the same as "has a text layer". Pages below this are sent to OCR instead of
+// being quietly accepted as read.
+export const MIN_PAGE_CHARS = 24;
+
+function scanPages(report) {
+  const pages = report.pdf?.pages ?? [];
+  const empty = [];
+  const weak = [];
+
+  for (const page of pages) {
+    const meaningful = page.nonSpace ?? page.chars ?? 0;
+    if (meaningful === 0) empty.push(page.index);
+    else if (meaningful < MIN_PAGE_CHARS) weak.push(page.index);
+  }
+
+  return { empty, weak, ocr: [...empty, ...weak].sort((a, b) => a - b) };
+}
+
 export const answerKey = (key) => `${key}${ANSWER_SUFFIX}`;
 
 // An object we wrote is not an object to survey. Without this the consumer would read its
@@ -60,8 +80,8 @@ export async function processKey(env, key) {
 
   try {
     const { report, bytes } = await surveyObject(env, key);
-    const emptyPages = report.pdf?.emptyPages ?? [];
-    const status = emptyPages.length ? 'needs-ocr' : 'done';
+    const { empty, weak, ocr } = scanPages(report);
+    const status = ocr.length ? 'needs-ocr' : 'done';
 
     const answer = {
       ok: true,
@@ -69,9 +89,11 @@ export async function processKey(env, key) {
       status,
       bytes,
       ms: Date.now() - started,
-      // Named so the next stage does not have to guess: these are the pages the text
-      // layer could not account for.
-      ocrPages: emptyPages,
+      // The decision, stated instead of implied: these pages are the only ones OCR would
+      // ever be asked to read, so a file with a full text layer costs nothing extra.
+      emptyPages: empty,
+      weakPages: weak,
+      ocrPages: ocr,
       report,
     };
 
