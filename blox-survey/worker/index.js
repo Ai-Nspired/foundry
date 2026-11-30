@@ -19,6 +19,7 @@ import { VERSION } from '../src/survey.js';
 import { surveyAny, ACCEPTS } from '../src/ingest.js';
 import { processKey, readAnswer, ocrAnswer, answerKey, isJob, ANSWER_SUFFIX } from './pipeline.js';
 import { scanPages, MIN_PAGE_CHARS, MIN_OCR_CONFIDENCE } from '../src/ocr-gate.js';
+import { reconstruct } from '../src/reconstruct.js';
 import { buildPlan, parseSelection, trimReport, textSummary, diffReports, extractUnits } from '../src/plan.js';
 import taxonomy from '../src/taxonomy.json';
 import { RateLimiter } from './limiter.js';
@@ -37,8 +38,13 @@ const MAX_UNITS = 1000;
 const INBOX_PREFIX = 'by-hash/';
 
 // Which routes spend money: a survey, an extract, a queue write, an OCR merge, a diff.
-const WRITE_PATHS = new Set(['/api/survey', '/api/extract', '/api/upload', '/api/ocr-result', '/api/diff']);
+const WRITE_PATHS = new Set(['/api/survey', '/api/extract', '/api/upload', '/api/ocr-result', '/api/diff', '/api/reconstruct']);
 const RATE = { write: 60, read: 240, windowMs: 60_000 };
+
+// Reconstruction is the one feature with an off switch, because it is the one that parses
+// the file a second time and hands bytes back. RECONSTRUCT=0 removes the route without
+// touching anything else: /api/file still serves the stored original.
+const reconstructEnabled = (env) => !new Set(['0', 'off', 'false', 'no']).has(String(env.RECONSTRUCT ?? '').toLowerCase());
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -233,6 +239,10 @@ export default {
         },
         limits: { units: MAX_UNITS, textChars: MAX_TEXT_CHARS, diffBytes: MAX_DIFF_BYTES, uploadBytes: MAX_UPLOAD_BYTES },
         rate: { writePerMinute: Number(env.RATE_WRITE_LIMIT) || RATE.write, readPerMinute: Number(env.RATE_READ_LIMIT) || RATE.read, scope: 'per address, fixed window' },
+        features: {
+          reconstruct: reconstructEnabled(env),
+          note: 'RECONSTRUCT=0 turns /api/reconstruct off; nothing else changes',
+        },
         ocr: {
           minPageChars: MIN_PAGE_CHARS,
           minOcrConfidence: MIN_OCR_CONFIDENCE,
@@ -249,6 +259,8 @@ export default {
           'POST /api/diff': 'two surveys in (key or text), structural changes out',
           'GET /api/file?key=': 'the original bytes for a key, so a browser can OCR them',
           'POST /api/ocr-result?key=': 'pages read in a browser, merged into the stored answer',
+          'POST /api/reconstruct?name=': 'survey bytes, rebuild the file, return it with both hashes',
+          'GET /api/reconstruct?key=': 'same for a queued file, compared against the stored original',
         },
       });
     }
@@ -390,6 +402,81 @@ export default {
       } catch (e) {
         return fail('E_OCR', String((e && e.message) || e), 400);
       }
+    }
+
+    // Rebuild the file from its own survey and hand the bytes back. The two hashes travel
+    // with the body so the caller checks rather than trusts: `x-match: true` is a
+    // comparison, not a claim, and a container gets a refusal instead of an impostor.
+    if (url.pathname === '/api/reconstruct') {
+      if (!reconstructEnabled(env)) {
+        return fail('E_DISABLED', 'reconstruction is switched off on this deployment (RECONSTRUCT=0)', 404);
+      }
+
+      const blocked = denied(request, env);
+      if (blocked) return blocked;
+
+      const key = url.searchParams.get('key');
+      if (!key && request.method !== 'POST') {
+        return fail('E_METHOD', 'POST the bytes as the body, or GET ?key= for a queued file', 405);
+      }
+
+      let report;
+      let name;
+      let original = null;
+
+      if (key) {
+        const answer = await readAnswer(env, key);
+        if (!answer?.report) return fail('E_KEY', `no finished survey for key: ${key}`, 404, { key });
+        // The answer carries the text beside the report, because a report keeps its text
+        // out of JSON on purpose. Put it back before rebuilding.
+        report = { ...answer.report, ...(typeof answer.text === 'string' ? { text: answer.text } : {}) };
+        name = answer.name || report.path || key;
+        const object = await env.BUCKET.get(key);
+        if (object) original = new Uint8Array(await object.arrayBuffer());
+      } else {
+        const body = await readBody(request, MAX_BYTES);
+        if (body.error) return body.error;
+        original = body.data;
+        name = safeName(url.searchParams.get('name') || request.headers.get('x-filename') || 'upload');
+
+        try {
+          report = await surveyAny(original, { name, taxonomy, grammar });
+        } catch (e) {
+          return fail('E_PARSE', String((e && e.message) || e), 500, { path: name });
+        }
+      }
+
+      const rebuilt = reconstruct(report);
+      if (!rebuilt.supported) {
+        return fail('E_REBUILD', rebuilt.reason, 422, {
+          language: report.language,
+          name,
+          hint: key
+            ? `the original bytes are untouched at /api/file?key=${encodeURIComponent(key)}`
+            : 'containers are archived in R2, not rebuilt from their text',
+        });
+      }
+
+      const originalSha = original ? await sha256Hex(original) : null;
+      const rebuiltSha = await sha256Hex(rebuilt.bytes);
+
+      return new Response(rebuilt.bytes, {
+        status: 200,
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename="rebuilt-${name.replace(/[^\w.\-]+/g, '_')}"`,
+          'cache-control': 'no-store',
+          'x-original-sha256': originalSha ?? '',
+          'x-rebuilt-sha256': rebuiltSha,
+          'x-match': originalSha ? String(originalSha === rebuiltSha) : 'unchecked',
+          'x-charset': rebuilt.encoding.charset,
+          'x-bom': String(rebuilt.encoding.bom),
+          'x-lossy': String(rebuilt.lossy),
+          'x-coverage-exact': String(rebuilt.coverageExact),
+          'access-control-expose-headers': 'x-original-sha256, x-rebuilt-sha256, x-match, x-charset, x-bom, x-lossy, x-coverage-exact',
+          ...CORS,
+        },
+      });
     }
 
     // What is in the inbox, without keeping every key on the calling side. One list call

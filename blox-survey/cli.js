@@ -2,11 +2,14 @@
 // survey — compute-only pre-determination: parse, walk, classify, measure.
 //   node cli.js <file...>          human report
 //   node cli.js --json <file...>   machine report
+//   node cli.js --reconstruct <file...>  prove the file can be rebuilt byte for byte
 
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { VERSION } from './src/survey.js';
 import { surveyAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
+import { reconstruct } from './src/reconstruct.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
 const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.meta.url), 'utf8'));
@@ -14,6 +17,7 @@ const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.met
 const args = process.argv.slice(2);
 const asJson = args.includes('--json');
 const plain = args.includes('--plain');
+const checkRebuild = args.includes('--reconstruct');
 const files = args.filter((a) => !a.startsWith('--'));
 
 if (!files.length) {
@@ -28,6 +32,25 @@ for (const file of files) {
   const bytes = readFileSync(file);
   const report = await surveyAny(bytes, { name: file, taxonomy, grammar });
   if (plain) delete report.tree;
+
+  if (checkRebuild) {
+    const built = reconstruct(report);
+    if (!built.supported) {
+      report.rebuild = { supported: false, reason: built.reason };
+    } else {
+      const sha = (value) => createHash('sha256').update(Buffer.from(value)).digest('hex');
+      report.rebuild = {
+        supported: true,
+        exact: sha(built.bytes) === sha(bytes),
+        charset: built.encoding.charset,
+        bom: built.encoding.bom,
+        lossy: built.lossy,
+        bytes: built.bytes.length,
+        sha256: sha(built.bytes),
+      };
+    }
+  }
+
   reports.push(report);
 }
 
@@ -107,6 +130,14 @@ for (const r of reports) {
   console.log(`  coverage ${String(c.pct).padStart(5)}%  ${bar(c.pct)}  claimed ${num(c.claimed)}  unclaimed ${num(c.unclaimed)}  trivia ${num(c.trivia)}`);
   console.log(`  round-trip ${r.selftest.pass ? 'PASS' : 'FAIL'}  h=${r.selftest.inputHash}${r.selftest.vacuous ? '  (vacuous: no ranges)' : ''}  drift ${r.selftest.drift}`);
 
+  if (r.rebuild) {
+    if (!r.rebuild.supported) {
+      console.log(`  rebuild n/a — ${r.rebuild.reason}`);
+    } else {
+      console.log(`  rebuild ${r.rebuild.exact ? 'EXACT' : 'DIFFERS'}  ${r.rebuild.charset}${r.rebuild.bom ? ' + BOM' : ''}  ${num(r.rebuild.bytes)} B  sha ${r.rebuild.sha256.slice(0, 16)}${r.rebuild.lossy ? '  (lossy: substitutions)' : ''}`);
+    }
+  }
+
   const kinds = Object.entries(r.kinds).sort((a, b) => b[1] - a[1]);
   if (kinds.length) {
     console.log('  kinds: ' + kinds.map(([k, n]) => `${k}×${n}`).join('  '));
@@ -179,10 +210,17 @@ function gate(reports) {
 
 function exitAfterGate(reports) {
   const broken = reports.filter((r) => !r.selftest?.pass);
+  const notExact = reports.filter((r) => r.rebuild?.supported && !r.rebuild.exact);
+
   if (broken.length) {
     console.error(`gate FAILED: ${broken.map((r) => r.path).join(', ')} did not round-trip`);
   } else {
     console.error(`gate PASS: ${reports.length} file(s) round-tripped`);
   }
-  process.exit(broken.length ? 1 : 0);
+
+  if (notExact.length) {
+    console.error(`rebuild FAILED: ${notExact.map((r) => r.path).join(', ')} did not come back byte for byte`);
+  }
+
+  process.exit(broken.length || notExact.length ? 1 : 0);
 }

@@ -14,6 +14,8 @@ import { surveyAny } from '../src/ingest.js';
 import { scanPages } from '../src/ocr-gate.js';
 import { mergeOcrText } from '../src/ocr-merge.js';
 import { buildPlan, extractUnits } from '../src/plan.js';
+import { reconstruct } from '../src/reconstruct.js';
+import { createHash } from 'node:crypto';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(HERE, '..', 'fixtures');
@@ -132,6 +134,39 @@ console.log('ocr gate and merge');
   const sure = mergeOcrText(report, new Map([[1, { text, confidence: 91 }]]), { path: 'scan.pdf', taxonomy, grammar: {} });
   is(scanPages(sure).status === 'done', 'high confidence is done', scanPages(sure).status);
   is(sure.pdf?.pages?.[0]?.ocrConfidence === 91, 'the page keeps its confidence');
+}
+
+console.log('rebuild');
+{
+  const sha = (value) => createHash('sha256').update(Buffer.from(value)).digest('hex');
+
+  // The guarantee, stated as a test: bytes in, same bytes out, hash compared.
+  for (const [file, charset] of [
+    ['bom.csv', 'utf-8'],
+    ['utf16.csv', 'utf-16le'],
+    ['latin1.txt', 'windows-1252'],
+  ]) {
+    const bytes = await readFile(join(FIXTURES, file));
+    const rebuilt = reconstruct(await survey(file));
+    is(rebuilt.supported, `${file}: rebuildable`);
+    is(rebuilt.encoding.charset === charset, `${file}: rebuilt as ${charset}`, rebuilt.encoding.charset);
+    is(sha(rebuilt.bytes) === sha(bytes), `${file}: byte-identical`, `${sha(rebuilt.bytes).slice(0, 16)} vs ${sha(bytes).slice(0, 16)}`);
+  }
+
+  const known = await survey('bom.csv');
+  const rebuilt = reconstruct(known);
+  is(Buffer.from(rebuilt.bytes)[0] === 0xef, 'bom.csv: the byte-order mark is put back');
+
+  // A container is refused rather than faked.
+  for (const [file, language] of [['twocol.pdf', 'pdf'], ['appeal.rtf', 'rtf'], ['third-party/simple.doc', 'doc']]) {
+    const report = await survey(file);
+    const verdict = reconstruct(report);
+    is(!verdict.supported && verdict.reason.includes(language), `${file}: refused as a container`, verdict.reason);
+  }
+
+  // A mismatch must be visible, not assumed: rebuilding a changed text gives a new hash.
+  const tampered = Buffer.from('name,role\nAda,admin\n');
+  is(sha(reconstruct(known).bytes) !== sha(tampered), 'rebuild: a changed file does not verify');
 }
 
 console.log('plan contract');

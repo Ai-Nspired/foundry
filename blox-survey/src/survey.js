@@ -13,7 +13,7 @@ import { hash } from './hash.js';
 import { buildUnits } from './grammar.js';
 import { buildTree, unitOf } from './tree.js';
 
-export const VERSION = '0.4.1';
+export const VERSION = '0.5.0';
 
 // A file we claim a grammar for gets structure. Anything else gets text, which is
 // honest: it still yields exact ranges, just no understanding of the format.
