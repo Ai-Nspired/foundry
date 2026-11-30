@@ -361,12 +361,13 @@ function render() {
     return;
   }
 
-  $('pathLabel').textContent = `${r.language} · ${kib(r.bytes)}`;
+  const displayBytes = r.pdf?.fileBytes ?? r.bytes;
+  $('pathLabel').textContent = `${r.language} · ${kib(displayBytes)}`;
 
   const parts = [];
   parts.push(`<div class="metrics">
     <div class="metric"><div class="k">language</div><div class="v">${esc(r.language)}</div></div>
-    <div class="metric"><div class="k">bytes</div><div class="v">${num(r.bytes)}</div></div>
+    <div class="metric"><div class="k">bytes</div><div class="v">${num(displayBytes)}</div></div>
     <div class="metric"><div class="k">ranges</div><div class="v">${num(r.ranges)}</div></div>
     <div class="metric"><div class="k">coverage</div><div class="v">${r.coverage.pct}<small>%</small></div></div>
     ${r.pdf ? `<div class="metric"><div class="k">pages</div><div class="v">${num(r.pdf.pageCount)}</div></div>` : ''}

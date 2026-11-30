@@ -80,6 +80,9 @@ function pageAt(pages, offset) {
 }
 
 export async function surveyPdf(data, { path = '', taxonomy, grammar, vendorBase } = {}) {
+  // Read the size before extraction: pdf.js transfers the buffer to its worker, which
+  // detaches it, so byteLength is 0 by the time the report is assembled.
+  const fileBytes = data?.byteLength ?? data?.length ?? 0;
   const { text, pages, pageCount } = await extractPdf(data, { vendorBase });
 
   const report = survey(text, { language: 'text', path, taxonomy, grammar });
@@ -87,7 +90,7 @@ export async function surveyPdf(data, { path = '', taxonomy, grammar, vendorBase
   report.language = 'pdf';
   report.pdf = {
     pageCount,
-    fileBytes: data?.byteLength ?? data?.length ?? 0,
+    fileBytes,
     extractedChars: text.length,
     emptyPages: pages.filter((p) => p.chars === 0).map((p) => p.index),
     pages,
