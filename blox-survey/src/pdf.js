@@ -19,8 +19,10 @@ async function pdfjs(vendorBase = VENDOR) {
   libBase = key;
 
   libPromise = import(new URL('pdf.min.mjs', vendorBase).href).then((lib) => {
-    // Only browsers need a worker URL. Node falls back to its own fake worker.
-    if (typeof window !== 'undefined' && lib.GlobalWorkerOptions) {
+    // Works in both environments: a browser starts a real worker from this URL, and
+    // Node imports the same file as its fake worker. Leaving it unset makes Node look
+    // for an unminified pdf.worker.mjs that does not ship.
+    if (lib.GlobalWorkerOptions) {
       lib.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.mjs', vendorBase).href;
     }
     return lib;

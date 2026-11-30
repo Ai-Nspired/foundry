@@ -5,6 +5,7 @@
 
 import { readFileSync } from 'node:fs';
 import { survey, VERSION } from './src/survey.js';
+import { surveyPdf, looksLikePdf } from './src/pdf.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
 const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.meta.url), 'utf8'));
@@ -18,10 +19,17 @@ if (!files.length) {
   process.exit(2);
 }
 
-const reports = files.map((file) => {
-  const source = readFileSync(file, 'utf8');
-  return survey(source, { path: file, taxonomy, grammar });
-});
+// The programmatic entry point. Same engine the page uses, so an agent and a person
+// get the same report from the same bytes.
+const reports = [];
+for (const file of files) {
+  const bytes = readFileSync(file);
+  if (looksLikePdf(bytes, file)) {
+    reports.push(await surveyPdf(bytes, { path: file, taxonomy, grammar }));
+  } else {
+    reports.push(survey(bytes.toString('utf8'), { path: file, taxonomy, grammar }));
+  }
+}
 
 if (asJson) {
   process.stdout.write(JSON.stringify({ version: VERSION, reports }, null, 2) + '\n');
@@ -46,6 +54,10 @@ for (const r of reports) {
     }
     if (r.parseError.excerpt) console.log(`  > ${r.parseError.excerpt}`);
     console.log(`  tokens seen before the failure: ${num(r.tokens ?? 0)}`);
+  }
+
+  if (r.pdf) {
+    console.log(`  pdf: ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted${r.pdf.emptyPages.length ? ` · no text layer on page(s) ${r.pdf.emptyPages.join(', ')}` : ''}`);
   }
 
   const c = r.coverage;
