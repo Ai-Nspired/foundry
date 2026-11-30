@@ -42,6 +42,10 @@ export function mergeOcrText(report, texts, { path = '', taxonomy, grammar } = {
     page.ocrConfidence = confidence.has(page.index) ? Number(confidence.get(page.index).toFixed(1)) : null;
   }
   const next = survey(text, { language: 'text', path, taxonomy, grammar });
+  // Same contract as ingest: `.text` is reachable by callers and stays out of JSON reports.
+  // survey() alone does not attach it, so without this the merged answer had text in its
+  // records and nowhere to slice from — which broke both ?key= extraction and the page.
+  Object.defineProperty(next, 'text', { value: text, enumerable: false, configurable: true });
 
   const ocrPages = [...texts.keys()].filter((n) => n >= 1 && n <= pages.length).sort((a, b) => a - b);
   const unit = unitOf('pdf');

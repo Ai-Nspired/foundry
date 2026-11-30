@@ -124,6 +124,7 @@ console.log('ocr gate and merge');
   const unsure = mergeOcrText(report, new Map([[1, { text, confidence: 42 }]]), { path: 'scan.pdf', taxonomy, grammar: {} });
   is(scanPages(unsure).status === 'review', 'low confidence lands in review, not done', scanPages(unsure).status);
   is(scanPages(unsure).review.includes(1), 'the unsure page is named');
+  is(unsure.text === text, 'merge: the merged text is attached, so extraction can slice it');
   is(unsure.pdf?.ocrConfidence?.mean === 42, 'the mean confidence is recorded');
   is(/Ground one/.test(JSON.stringify(unsure.records)), 'the merged text is in the records');
   is(unsure.coverage?.pct > 0, 'the merged text is covered');
@@ -151,6 +152,11 @@ console.log('plan contract');
   is(units.units?.length === 5, 'extract: five units returned', String(units.units?.length));
   is(/Appeal grounds/.test(units.units?.[0]?.text ?? ''), 'extract: the first unit is the first paragraph');
   is(buildPlan(report, 'nonexistent.kind', { taxonomy }).selection.unknown.includes('nonexistent.kind'), 'plan: unknown kinds are reported, not silently dropped');
+
+  // A unit knows its page, so a caller can refuse text from a page OCR was unsure about.
+  const pdf = await survey('twocol.pdf');
+  const pdfUnits = extractUnits(pdf, { taxonomy });
+  is(pdfUnits.units.every((unit) => unit.page === 1), 'extract: every unit names its page', JSON.stringify(pdfUnits.units.map((unit) => unit.page)));
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

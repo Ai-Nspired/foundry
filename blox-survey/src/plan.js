@@ -185,10 +185,18 @@ export function extractUnits(report, { spec = null, taxonomy = null, text = null
   let chars = 0;
   let truncated = false;
 
+  // A unit says which page it came from, so a caller holding an OCR confidence per page
+  // can tell whether the text it is about to use came off a page worth trusting.
+  const pages = report?.pdf?.pages ?? [];
+  const pageOf = (offset) => {
+    for (const page of pages) if (offset >= page.start && offset <= page.end) return page.index;
+    return null;
+  };
+
   const units = [];
   for (const unit of chosen) {
     if (source == null) {
-      units.push({ ...unit, chars: null, text: null });
+      units.push({ ...unit, page: pageOf(unit.start), chars: null, text: null });
       continue;
     }
     // Once the budget is spent, stop: an entry with empty text reads like an empty unit,
@@ -204,7 +212,7 @@ export function extractUnits(report, { spec = null, taxonomy = null, text = null
     }
     budget -= body.length;
     chars += body.length;
-    units.push({ ...unit, chars: body.length, text: body });
+    units.push({ ...unit, page: pageOf(unit.start), chars: body.length, text: body });
   }
 
   return {

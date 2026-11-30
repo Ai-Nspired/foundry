@@ -242,6 +242,7 @@ export default {
         routes: {
           'POST /api/survey': 'bytes in, report out, parsed in the request',
           'POST /api/extract': 'bytes in, selected units with their text out',
+          'GET /api/extract?key=': 'the stored answer instead of the bytes, so OCR text reaches extraction',
           'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; consumer parses via R2 + Queue`,
           'GET /api/result?key=': 'the stored answer for a queued key',
           'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
@@ -304,7 +305,11 @@ export default {
       if (key.endsWith(ANSWER_SUFFIX)) return fail('E_KEY', 'that is an answer key; pass the input key instead', 400);
 
       const answer = await readAnswer(env, key);
-      if (answer) return json(answer);
+      if (answer) {
+        // The stored text is what extraction reads; polling a key should not download it.
+        const { text: storedText, ...rest } = answer;
+        return json({ ...rest, textChars: typeof storedText === 'string' ? storedText.length : 0 });
+      }
 
       const source = await env.BUCKET.head(key);
       if (!source) return fail('E_NOT_FOUND', `no such job: ${key}`, 404);
@@ -468,18 +473,36 @@ export default {
     if (!routes.includes(url.pathname)) {
       return fail('E_ROUTE', `no route ${url.pathname}`, 404, { paths: ['/api/health', ...routes, '/api/upload', '/api/result', '/api/jobs', '/api/diff'] });
     }
-    if (request.method !== 'POST') return fail('E_METHOD', 'POST the file bytes as the request body', 405);
-
-    const body = await readBody(request, MAX_BYTES);
-    if (body.error) return body.error;
-
-    const name = url.searchParams.get('name') || (request.headers.get('x-filename') ?? '') || 'upload';
-
+    // Two ways in: the bytes themselves, or a key whose answer already exists. The
+    // second is how OCR reaches extraction — the merged text lives in the stored answer,
+    // not in the uploaded bytes, and ?key= is the only door that sees it.
+    const storedKey = url.pathname === '/api/extract' ? url.searchParams.get('key') : null;
     let report;
-    try {
-      report = await surveyAny(body.data, { name, taxonomy, grammar });
-    } catch (e) {
-      return fail('E_PARSE', String((e && e.message) || e), 500, { path: name });
+    let name;
+    let storedText = null;
+
+    if (storedKey) {
+      if (request.method !== 'GET' && request.method !== 'POST') {
+        return fail('E_METHOD', 'GET /api/extract?key= — or POST with the bytes as the body', 405);
+      }
+      const answer = await readAnswer(env, storedKey);
+      if (!answer?.report) return fail('E_KEY', `no finished survey for key: ${storedKey}`, 404, { key: storedKey });
+      report = answer.report;
+      name = report.path || storedKey;
+      storedText = typeof answer.text === 'string' ? answer.text : null;
+    } else {
+      if (request.method !== 'POST') return fail('E_METHOD', 'POST the file bytes as the request body', 405);
+
+      const body = await readBody(request, MAX_BYTES);
+      if (body.error) return body.error;
+
+      name = url.searchParams.get('name') || (request.headers.get('x-filename') ?? '') || 'upload';
+
+      try {
+        report = await surveyAny(body.data, { name, taxonomy, grammar });
+      } catch (e) {
+        return fail('E_PARSE', String((e && e.message) || e), 500, { path: name });
+      }
     }
 
     // Same gate as the queue consumer, so a file surveyed through this door reports the
@@ -512,6 +535,7 @@ export default {
     const extracted = extractUnits(report, {
       spec,
       taxonomy,
+      text: storedText,
       maxChars: MAX_TEXT_CHARS,
       limit: Math.min(limit || MAX_UNITS, MAX_UNITS),
     });
@@ -520,6 +544,12 @@ export default {
       ok: true,
       status: gate.status,
       ocrPages: gate.ocr,
+      // `review` pages were read by OCR, but under the confidence floor: the text is
+      // answerable and not trustworthy. Extraction says so rather than quietly handing it over.
+      reviewPages: gate.review,
+      ocrConfidence: report.pdf?.ocrConfidence ?? null,
+      source: storedKey ? 'answer' : 'bytes',
+      ...(storedKey ? { key: storedKey } : {}),
       format: report.language,
       name,
       selectable: { kinds: Object.keys(report.kinds ?? {}), groups: [...new Set(buildPlan(report, null, { taxonomy }).kinds.map((kind) => kind.group).filter(Boolean))] },

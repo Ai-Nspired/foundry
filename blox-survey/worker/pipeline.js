@@ -54,6 +54,12 @@ export async function surveyObject(env, key) {
 export async function storeAnswer(env, key, { report, bytes, name, started = Date.now() }) {
   const { empty, weak, ocr, review, status } = scanPages(report);
 
+  // A report carries its text as a non-enumerable property: JSON reports stay small, and
+  // the engine can still slice it. That means JSON.stringify(report) drops it — which is
+  // exactly what a stored answer is. Keeping it here is what lets ?key= extraction return
+  // the text of a unit instead of a range and a null.
+  const text = typeof report.text === 'string' ? report.text : null;
+
   const answer = {
     ok: true,
     key,
@@ -67,6 +73,7 @@ export async function storeAnswer(env, key, { report, bytes, name, started = Dat
     weakPages: weak,
     ocrPages: ocr,
     reviewPages: review,
+    text,
     report,
   };
 
