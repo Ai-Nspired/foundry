@@ -64,6 +64,7 @@ jobs:
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Accepts either secret name so an existing CLOUDFLARE_ID keeps working.
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ID || secrets.CF_ACCOUNT_ID }}
           wranglerVersion: "4.169.1"
           command: deploy --config wrangler.jsonc
