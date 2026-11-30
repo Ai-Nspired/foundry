@@ -11,7 +11,6 @@
 import { survey } from '../src/survey.js';
 import { scanPages } from '../src/ocr-gate.js';
 import { surveyPdf, looksLikePdf } from '../src/pdf.js';
-import { pdfLib } from './pdf-runtime.js';
 import taxonomy from '../src/taxonomy.json';
 import grammar from '../src/grammar.json';
 
@@ -42,7 +41,7 @@ export async function surveyObject(env, key) {
   const bytes = object.size ?? data.byteLength;
 
   const report = looksLikePdf(data, name)
-    ? await surveyPdf(data, { path: name, taxonomy, grammar, lib: pdfLib() })
+    ? await surveyPdf(data, { path: name, taxonomy, grammar })
     : survey(new TextDecoder('utf-8').decode(data), { path: name, taxonomy, grammar });
 
   return { report, bytes };

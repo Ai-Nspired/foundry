@@ -27,6 +27,9 @@ jobs:
         with:
           node-version: "24"
 
+      - name: install dependencies
+        run: npm ci
+
       # Compute only: parse, walk, classify, then rebuild every file from its ranges and
       # compare hashes. No dependencies to install, no model, no network.
       - name: round-trip selftest on the repository's own files
@@ -53,6 +56,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+
+      - name: install dependencies
+        run: npm ci
 
       # Allowlist build: only files named in the script reach ./public, so .git, CI
       # config and the reference clone cannot be published even if ignore rules fail.

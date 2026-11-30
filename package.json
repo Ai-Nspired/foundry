@@ -1,0 +1,8 @@
+{
+  "name": "blox",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "unpdf": "^1.3.2"
+  }
+}

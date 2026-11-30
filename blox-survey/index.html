@@ -204,7 +204,11 @@
   </div>
 </div>
 
-<script type="module">
+<script type="importmap">
+  {"imports": {"unpdf": "./vendor/unpdf/index.mjs", "unpdf/pdfjs": "./vendor/unpdf/pdfjs.mjs"}}
+  </script>
+
+  <script type="module">
 import { survey, VERSION } from './src/survey.js';
 import { surveyPdf, looksLikePdf } from './src/pdf.js';
 import { scanPages } from './src/ocr-gate.js';
