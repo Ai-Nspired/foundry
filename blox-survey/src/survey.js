@@ -9,6 +9,7 @@ import { parseJson } from './lex-json.js';
 import { parseText } from './lex-text.js';
 import { walk } from './walk.js';
 import { hash } from './hash.js';
+import { buildUnits } from './grammar.js';
 
 export const VERSION = '0.1.0';
 
@@ -64,7 +65,7 @@ function looksBinary(source) {
   return sample.length > 0 && control / sample.length > 0.02;
 }
 
-export function survey(source, { language, path = '', taxonomy } = {}) {
+export function survey(source, { language, path = '', taxonomy, grammar } = {}) {
   if (looksBinary(source)) {
     const report = finish(source, 'binary', path, [], {
       binary: true,
@@ -78,7 +79,7 @@ export function survey(source, { language, path = '', taxonomy } = {}) {
   const lang = language || detectLanguage(source, path);
 
   let report;
-  if (lang === 'js') report = surveyJs(source, taxonomy, path);
+  if (lang === 'js') report = surveyJs(source, taxonomy, path, grammar);
   else if (lang === 'css') report = surveyCss(source, taxonomy, path);
   else if (lang === 'html') report = surveyHtml(source, taxonomy, path);
   else if (lang === 'md') report = surveyMarkdown(source, taxonomy, path);
@@ -97,7 +98,7 @@ export function survey(source, { language, path = '', taxonomy } = {}) {
 
 /* ------------------------------------------------------------------ js */
 
-function surveyJs(source, tax, path) {
+function surveyJs(source, tax, path, gram) {
   const parsed = parseJs(source);
   const specs = tax?.languages?.js?.kinds ?? [];
   const byNode = new Map();
@@ -147,6 +148,9 @@ function surveyJs(source, tax, path) {
     .filter((rec) => !bound.has(rec.name) && !globals.has(rec.name))
     .sort((a, b) => b.count - a.count || a.first - b.first);
 
+  // Pass 2: relations between top-level units, decided by the grammar file.
+  const units = buildUnits(parsed.ast.body, ranges, globals, gram);
+
   return finish(source, 'js', path, ranges, {
     sourceType: parsed.sourceType,
     tokens: parsed.tokens.length,
@@ -154,6 +158,9 @@ function surveyJs(source, tax, path) {
     identifiers: uses.size,
     bindings: bound.size,
     unresolved,
+    units: units.rows,
+    unitCount: units.rows.length,
+    edgeCount: units.edgeCount,
   });
 }
 

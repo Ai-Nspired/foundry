@@ -214,11 +214,14 @@ const num = (n) => Number(n ?? 0).toLocaleString('en-US');
 const kib = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`);
 
 let taxonomy = null;
+let grammar = null;
+let lastReport = null;
 const specimens = [];
 let selected = 0;
 
 try {
   taxonomy = await (await fetch('./src/taxonomy.json')).json();
+  grammar = await (await fetch('./src/grammar.json')).json();
   $('taxver').textContent = taxonomy?.version ?? 'unavailable';
 } catch {
   $('taxver').textContent = 'unavailable';
@@ -278,7 +281,7 @@ function add(name, text) {
 
 function safe(text, name) {
   try {
-    return survey(text, { path: name, taxonomy });
+    return survey(text, { path: name, taxonomy, grammar });
   } catch (e) {
     return {
       path: name, language: 'unknown', bytes: text.length, ranges: 0,
@@ -393,6 +396,20 @@ function render() {
     parts.push(`<div class="sect"><h3>unknown tags</h3><p class="h">${esc(r.unknownTags.join(', '))}</p></div>`);
   }
 
+  if (r.units?.length) {
+    parts.push(`<div class="sect"><h3>units — pass 2 <em>— ${num(r.unitCount)} unit(s), ${num(r.edgeCount)} edge(s), roles from grammar.json</em></h3>
+      <table><tr><th>unit</th><th>kind</th><th>role</th><th>out</th><th>in</th><th>reads</th></tr>${
+        r.units.slice(0, 60).map((u) => `<tr>
+          <td class="kind">${u.name ? esc(u.name) : '@' + u.start}</td>
+          <td class="n">${esc(u.kind ?? '')}</td>
+          <td class="n">${esc(u.role)}</td>
+          <td class="n">${num(u.fanOut)}</td>
+          <td class="n">${num(u.fanIn)}</td>
+          <td class="h">${esc(u.reads.slice(0, 6).join(', ') || '—')}</td>
+        </tr>`).join('')
+      }</table></div>`);
+  }
+
   for (const child of r.children ?? []) {
     parts.push(`<div class="sect"><h3>embedded &lt;${esc(child.host)}&gt; <em>@ ${num(child.base)}</em></h3>${inner(child.report)}</div>`);
   }
@@ -401,9 +418,32 @@ function render() {
     parts.push('<div class="sect"><p class="empty">Nothing classifiable was found in this file.</p></div>');
   }
 
+  parts.push(`<div class="sect" style="display:flex;justify-content:flex-end;padding:10px 16px">
+    <button class="ghost" id="copyJson" type="button">copy json</button>
+  </div>`);
   parts.push(`<details><summary>raw report</summary><pre>${esc(JSON.stringify(r, null, 2))}</pre></details>`);
 
   out.innerHTML = parts.join('');
+  lastReport = r;
+
+  const copy = document.getElementById('copyJson');
+  if (copy) {
+    copy.addEventListener('click', async () => {
+      const text = JSON.stringify(lastReport, null, 2);
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const area = document.createElement('textarea');
+        area.value = text;
+        document.body.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+      }
+      copy.textContent = `copied ${(text.length / 1024).toFixed(1)} KiB`;
+      setTimeout(() => { copy.textContent = 'copy json'; }, 1600);
+    });
+  }
 }
 
 function inner(r) {

@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { survey, VERSION } from './src/survey.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
+const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.meta.url), 'utf8'));
 
 const args = process.argv.slice(2);
 const asJson = args.includes('--json');
@@ -19,7 +20,7 @@ if (!files.length) {
 
 const reports = files.map((file) => {
   const source = readFileSync(file, 'utf8');
-  return survey(source, { path: file, taxonomy });
+  return survey(source, { path: file, taxonomy, grammar });
 });
 
 if (asJson) {
@@ -63,6 +64,15 @@ for (const r of reports) {
 
   if (r.unknownTags?.length) {
     console.log(`  unknown tags (${r.unknownTags.length}): ${r.unknownTags.join(', ')}`);
+  }
+
+  if (r.units?.length) {
+    console.log(`  units — pass 2: ${r.unitCount} unit(s), ${r.edgeCount} edge(s)`);
+    for (const u of r.units.slice(0, 10)) {
+      const label = String(u.name ?? `@${u.start}`).slice(0, 26).padEnd(26);
+      const reads = u.reads.length ? u.reads.slice(0, 4).join(',') : '—';
+      console.log(`    ${label} ${String(u.role).padEnd(9)} out ${u.fanOut}  in ${u.fanIn}  reads ${reads}`);
+    }
   }
 
   if (r.truncated?.length) {
