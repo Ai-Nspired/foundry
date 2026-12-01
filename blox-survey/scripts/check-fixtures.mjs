@@ -466,6 +466,18 @@ console.log('unnamed modules and parse errors');
   is(plain.looks === undefined, 'plain script with a SQL string: no family is claimed', String(plain.looks));
   is(plain.kinds['js.function'] === 1, 'plain script with a SQL string: the function is classified', JSON.stringify(plain.kinds));
 
+  // A script whose only JS marker is a global call still outranks the SQL in its template
+  // literal, where the statement sits on its own line and reads like a statement.
+  const logged = await surveyBytes([
+    'console.log(`',
+    '  select id, name from users where active = 1;',
+    '`);',
+    '',
+  ].join('\n'));
+  is(logged.language === 'js', 'script whose only marker is console.log: read as js, not sql', logged.language);
+  is(logged.looks === undefined, 'script whose only marker is console.log: no family is claimed', String(logged.looks));
+  is(logged.kinds['js.expression'] === 1, 'script whose only marker is console.log: the call is classified', JSON.stringify(logged.kinds));
+
   // And the guess still has to work where it is right: a real statement, nothing of JS.
   const sql = await surveyBytes('select id, name from users where active = 1;\n');
   is(sql.language === 'text', 'a genuine SQL statement is still surveyed as text', sql.language);

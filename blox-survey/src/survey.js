@@ -74,8 +74,9 @@ const JS_MODULE = /(?:^|\n)\s*(?:import\s+(?:[\w*{][^;\n]*?\bfrom\s+)?["'][^"'\n
 
 // A plain script has no import/export to name it, so its own declarations are the
 // evidence: a function declaration, a const/let/var initialiser, require(),
-// module.exports, or a semicolon-terminated return. No family below produces these.
-const JS_DECLARATION = /(?:^|\n)\s*(?:function\s*[\w$]*\s*\(|(?:const|let|var)\s+[\w${][^;\n]*=|module\.exports|require\s*\()|(?:^|\n)\s*return\b[^\n]*;/;
+// module.exports, a semicolon-terminated return, or a call on a global only JavaScript and
+// its runtimes provide (`console.log(…)`). No family below produces these.
+const JS_DECLARATION = /(?:^|\n)\s*(?:function\s*[\w$]*\s*\(|(?:const|let|var)\s+[\w${][^;\n]*=|module\.exports|require\s*\()|(?:^|\n)\s*return\b[^\n]*;|(?:^|[^\w$.])(?:console|document|window|process)\s*\.\s*[\w$]+\s*\(/;
 
 export function detectLanguage(source, path = '') {
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
@@ -107,7 +108,11 @@ export function detectLanguage(source, path = '') {
     // The structural families (def/class, fn/impl, package/func, public class, <?php)
     // keep their say: that is syntax, not a word inside a string.
     const loose = family === 'sql' || family === 'yaml' || family === 'toml';
-    if (!loose || !JS_DECLARATION.test(source.slice(0, 4096))) return 'text';
+    // Named here rather than left to fall through: a script whose only marker is
+    // `console.log(` has no declaration for the keyword check below to match, and it is
+    // still JavaScript rather than SQL.
+    if (loose && JS_DECLARATION.test(source.slice(0, 4096))) return 'js';
+    return 'text';
   }
   if (/\b(import|export|const|let|var|function|class|async|await)\b|=>/.test(source.slice(0, 4096))) return 'js';
   if (sniffCsv(source)) return 'csv';
