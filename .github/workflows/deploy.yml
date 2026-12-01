@@ -75,30 +75,83 @@ jobs:
 
 
       # The Worker binds an R2 bucket and a Queue consumer, so both have to exist before
-      # it can deploy. Every command here is idempotent: after the first run they fail
-      # because the resource is already there, which is not an error.
+      # it can deploy. Creating a resource that is already there is not an error; every
+      # other failure is, and has to stop the job here instead of surfacing one step later
+      # at `wrangler deploy` with a message about the token.
+      # Token also needs: Workers R2 Storage → Edit, Queues → Edit.
+      # The Worker binds an R2 bucket and a Queue consumer, so both have to exist before
+      # it can deploy. Creating a resource that is already there is not an error; every
+      # other failure is, and has to stop the job here instead of surfacing one step later
+      # at `wrangler deploy` with a message about the token.
       # Token also needs: Workers R2 Storage → Edit, Queues → Edit.
       - name: ensure bucket, queue and the pdf trigger
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ID || secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_ID: ${{ secrets.CLOUDFLARE_ID }}
         run: |
-          npx --yes wrangler@4.169.1 r2 bucket create r2-explorer-bucket || echo "bucket already exists"
-          npx --yes wrangler@4.169.1 queues create survey-jobs || echo "queue already exists"
+          set -euo pipefail
+
+          # Both are repository secrets. An empty token used to reach wrangler as an
+          # unauthenticated call, and `|| echo "… already exists"` made that read as
+          # success until the deploy step failed on it.
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN is empty — add it under Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          if [ -z "${CLOUDFLARE_ID:-}" ]; then
+            echo "::error::CLOUDFLARE_ID is empty — add the account id under Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          export CLOUDFLARE_ACCOUNT_ID="$CLOUDFLARE_ID"
+
+          wrangler() { npx --yes wrangler@4.169.1 "$@"; }
+
+          # Ask, then create only what is absent. A duplicate resource and an auth failure
+          # both exit non-zero, so a listing — not the wording of an error — decides. A
+          # listing that fails is a real failure: the token cannot read the account.
+          listing() {
+            local what="$1"
+            shift
+            local out
+            if ! out="$("$@" 2>&1)"; then
+              printf '%s\n' "$out" >&2
+              echo "::error::could not list $what — the token cannot read it, so nothing was created."
+              exit 1
+            fi
+            printf '%s\n' "$out"
+          }
+
+          buckets="$(listing "r2 buckets" wrangler r2 bucket list)"
+          if printf '%s' "$buckets" | grep -qF r2-explorer-bucket; then
+            echo "r2 bucket r2-explorer-bucket: present"
+          else
+            wrangler r2 bucket create r2-explorer-bucket
+          fi
+
+          queues="$(listing "queues" wrangler queues list)"
+          if printf '%s' "$queues" | grep -qF survey-jobs; then
+            echo "queue survey-jobs: present"
+          else
+            wrangler queues create survey-jobs
+          fi
+
           # Object-create on *.pdf is the trigger: anything that writes a PDF into the
           # bucket gets surveyed without calling this Worker first.
-          npx --yes wrangler@4.169.1 r2 bucket notification create r2-explorer-bucket \
-            --event-types object-create --suffix .pdf --queue survey-jobs \
-            --description "survey: new pdf lands on the queue" \
-            || echo "notification rule already exists"
+          rules="$(listing "notification rules" wrangler r2 bucket notification list r2-explorer-bucket)"
+          if printf '%s' "$rules" | grep -qF survey-jobs; then
+            echo "pdf notification rule: present"
+          else
+            wrangler r2 bucket notification create r2-explorer-bucket \
+              --event-types object-create --suffix .pdf --queue survey-jobs \
+              --description "survey: new pdf lands on the queue"
+          fi
 
-      # Requires repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+      # Requires repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ID.
       # Token scope: Account → Workers Scripts: Edit, Account → Account Settings: Read.
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          # Accepts either secret name so an existing CLOUDFLARE_ID keeps working.
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ID || secrets.CF_ACCOUNT_ID }}
+          accountId: ${{ secrets.CLOUDFLARE_ID }}
           wranglerVersion: "4.169.1"
           # The commit is baked in as a var so /api/health answers "did my deploy land"
           # without polling a source file for changed bytes.
