@@ -25,9 +25,17 @@ const checkRebuild = args.includes('--reconstruct');
 // `--out` is the one flag that owns the argument after it, so it is taken out before the
 // rest are read as paths.
 let outDir = 'survey-bundle';
+let outGiven = false;
 const files = [];
 for (let i = 0; i < args.length; i += 1) {
+  // `--out=dir` would otherwise be skipped as an unknown flag and the run would quietly
+  // write to the default directory instead of the one asked for.
+  if (args[i].startsWith('--out=')) {
+    console.error('usage: --out takes a separate directory argument, e.g. --out survey-bundle');
+    process.exit(2);
+  }
   if (args[i] === '--out') {
+    outGiven = true;
     outDir = args[i + 1];
     i += 1;
     if (!outDir || outDir.startsWith('--')) {
@@ -68,12 +76,24 @@ if (files.some(isDirectory)) {
     process.exit(2);
   }
 
-  const result = await buildBundle(files, { outDir, root: process.cwd(), taxonomy, grammar, plain });
+  const result = await buildBundle(files, { outDir, taxonomy, grammar, plain });
+
+  // Nothing reached the disk, so there is no bundle to describe: one named line, exit 1.
+  if (result.failure) {
+    console.error(`survey FAILED: ${result.failure.path} — ${result.failure.error}`);
+    process.exit(1);
+  }
 
   if (asJson) process.stdout.write(`${JSON.stringify(result.manifest, null, 2)}\n`);
   else printBundle(result);
 
   exitBundle(result);
+}
+
+// File mode writes nothing, so the flag is refused rather than accepted and ignored.
+if (outGiven) {
+  console.error('--out only applies when a directory is surveyed; file mode writes no bundle');
+  process.exit(2);
 }
 
 // The programmatic entry point. Same engine the page uses, so an agent and a person
@@ -325,7 +345,8 @@ function exitBundle({ manifest }) {
 
   if (broken.length) {
     console.error(`gate FAILED: ${broken.join(', ')} did not round-trip`);
-  } else {
+  } else if (manifest.totals.files) {
+    // An empty tree is not a pass worth announcing.
     console.error(`gate PASS: ${manifest.totals.files} file(s) round-tripped`);
   }
 

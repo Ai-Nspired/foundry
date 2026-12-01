@@ -3,15 +3,16 @@
 // The bundle is the reading half — each file's text and the ranges into it. The manifest is
 // the checkable half: the sha256 of every input, whether its ranges round-tripped, whether
 // it rebuilt byte for byte, and the sha256 of the bundle itself, so a caller can verify
-// rather than trust.
+// rather than trust. Paths are relative to `root`, the tree that was walked, so the
+// manifest describes the same bytes from any working directory.
 //
 // Nothing here pretends a directory is a git repository. There is no history, no mode
 // bits, and no .gitignore parsing: the walk has a small named skip list, and everything it
 // skipped is listed by path and reason instead of disappearing.
 
-import { mkdir, readdir, readFile, lstat, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, lstat, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { surveyAny } from './ingest.js';
 import { reconstruct } from './reconstruct.js';
 import { VERSION } from './survey.js';
@@ -38,76 +39,122 @@ export const reasonFor = (error) => {
   if (error?.code === 'ENOENT') return 'no such file or directory';
   if (error?.code === 'EACCES' || error?.code === 'EPERM') return 'permission denied';
   if (error?.code === 'ELOOP') return 'too many symbolic links';
+  // Writing fails for its own reasons, and those deserve the same short sentence.
+  if (error?.code === 'EEXIST') return 'already exists and is not a directory';
+  if (error?.code === 'EISDIR') return 'is a directory, not a file';
+  if (error?.code === 'ENOTDIR') return 'not a directory';
+  if (error?.code === 'ENOSPC') return 'no space left on device';
+  if (error?.code === 'EROFS') return 'read-only filesystem';
   return error?.message ?? String(error);
 };
 
-async function collect(paths, { root, skipDirs, skipPaths, maxBytes }) {
+const inside = (root, target) => {
+  const rel = relative(root, target);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+};
+
+// The deepest directory that holds every argument: the tree that was actually walked. It is
+// derived from the arguments, never from process.cwd(), so the same tree yields the same
+// root — and therefore the same bundle hash — from any working directory.
+function commonRoot(dirs) {
+  let root = dirs[0];
+  for (const dir of dirs.slice(1)) {
+    while (root !== dirname(root) && !inside(root, dir)) root = dirname(root);
+  }
+  return root;
+}
+
+async function collect(paths, { skipDirs, skipPaths, maxBytes }) {
   const files = [];
   const skipped = [];
   const failed = [];
+  const candidates = [];
   const seen = new Set();
 
   async function visit(absolute, explicit) {
+    // Identity, not spelling: a symlink and its target are one tree with one root and one
+    // hash. Only a path that resolves contributes a candidate, so a typo cannot move the
+    // root out to a shared ancestor.
+    let target = absolute;
+    if (explicit) {
+      try {
+        target = await realpath(absolute);
+      } catch (error) {
+        failed.push({ absolute, error: reasonFor(error) });
+        return;
+      }
+    }
+
     let info;
     try {
-      // An explicitly named file is surveyed even when it is a symlink; one found during
-      // the walk is not, because following links can loop and can leave the directory
-      // asked for.
-      info = explicit ? await stat(absolute) : await lstat(absolute);
+      // A named path is surveyed even when it is a symlink, as its canonical target; one
+      // found during the walk is not, because following links can loop and can leave the
+      // directory asked for.
+      info = explicit ? await stat(target) : await lstat(target);
     } catch (error) {
-      failed.push({ path: posixPath(absolute, root), error: reasonFor(error) });
+      failed.push({ absolute, error: reasonFor(error) });
       return;
     }
 
+    if (explicit) candidates.push(info.isDirectory() ? target : dirname(target));
+
     if (info.isSymbolicLink()) {
-      skipped.push({ path: posixPath(absolute, root), reason: 'symlink: not followed' });
+      skipped.push({ absolute: target, reason: 'symlink: not followed' });
       return;
     }
 
     if (info.isDirectory()) {
-      if (skipPaths.has(resolve(absolute))) {
-        skipped.push({ path: posixPath(absolute, root), reason: 'output directory' });
+      if (skipPaths.has(target)) {
+        skipped.push({ absolute: target, reason: 'output directory' });
         return;
       }
-      if (!explicit && skipDirs.has(absolute.split(sep).pop())) {
-        skipped.push({ path: posixPath(absolute, root), reason: 'directory skipped by name' });
+      if (!explicit && skipDirs.has(target.split(sep).pop())) {
+        skipped.push({ absolute: target, reason: 'directory skipped by name' });
         return;
       }
       let entries;
       try {
-        entries = await readdir(absolute, { withFileTypes: true });
+        entries = await readdir(target, { withFileTypes: true });
       } catch (error) {
         // An unreadable directory is one named failure; its siblings are still surveyed.
-        failed.push({ path: posixPath(absolute, root), error: reasonFor(error) });
+        failed.push({ absolute: target, error: reasonFor(error) });
         return;
       }
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      for (const entry of entries) await visit(join(absolute, entry.name), false);
+      for (const entry of entries) await visit(join(target, entry.name), false);
       return;
     }
 
     if (!info.isFile()) {
-      skipped.push({ path: posixPath(absolute, root), reason: 'not a regular file' });
+      skipped.push({ absolute: target, reason: 'not a regular file' });
       return;
     }
 
     if (info.size > maxBytes) {
-      skipped.push({ path: posixPath(absolute, root), reason: `over ${maxBytes} bytes` });
+      skipped.push({ absolute: target, reason: `over ${maxBytes} bytes` });
       return;
     }
 
     // The same file reached twice (a directory and a file argument) is surveyed once.
-    const key = resolve(absolute);
-    if (seen.has(key)) return;
-    seen.add(key);
+    if (seen.has(target)) return;
+    seen.add(target);
 
-    files.push({ absolute, path: posixPath(absolute, root) });
+    files.push({ absolute: target });
   }
 
+  // Every argument is resolved to what it is, not how it was spelled, before the walk.
   for (const path of paths) await visit(resolve(path), true);
 
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { files, skipped, failed };
+  const root = commonRoot(candidates.length ? candidates : [process.cwd()]);
+  const byPath = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+
+  // Paths are named once, against the root the walk just chose.
+  return {
+    root,
+    files: files.map((file) => ({ absolute: file.absolute, path: posixPath(file.absolute, root) })).sort(byPath),
+    skipped: skipped.map((entry) => ({ path: posixPath(entry.absolute, root), reason: entry.reason })),
+    failed: failed.map((entry) => ({ path: posixPath(entry.absolute, root), error: entry.error })),
+  };
 }
 
 function summarise(manifestFiles) {
@@ -136,7 +183,6 @@ function summarise(manifestFiles) {
 
 export async function buildBundle(paths, {
   outDir = 'survey-bundle',
-  root = process.cwd(),
   taxonomy,
   grammar,
   plain = false,
@@ -144,10 +190,14 @@ export async function buildBundle(paths, {
   maxBytes = MAX_FILE_BYTES,
 } = {}) {
   const out = resolve(outDir);
-  const { files, skipped, failed: unreadable } = await collect(paths, {
-    root,
+  // realpath only resolves once the directory exists, and the case that matters is a
+  // previous run's output, so both spellings are skipped.
+  const outCanonical = await realpath(out).catch(() => out);
+
+  // The root is whatever the walk resolved, never the caller's working directory.
+  const { root, files, skipped, failed: unreadable } = await collect(paths, {
     skipDirs,
-    skipPaths: new Set([out]),
+    skipPaths: new Set([out, outCanonical]),
     maxBytes,
   });
 
@@ -209,11 +259,13 @@ export async function buildBundle(paths, {
   totals.skipped = skipped.length;
   totals.failed = failed.length;
 
+  // No timestamp in the bundle: its sha256 is meant to identify this tree's content, and a
+  // clock inside the hashed bytes would make an unchanged tree hash differently on every
+  // run. The manifest keeps the timestamp, outside the hash.
   const bundle = {
     schema: BUNDLE_SCHEMA,
     version: VERSION,
     root,
-    generatedAt,
     files: entries,
   };
 
@@ -232,14 +284,43 @@ export async function buildBundle(paths, {
     failed,
   };
 
-  await mkdir(out, { recursive: true });
-  await writeFile(join(out, 'bundle.json'), bundleText);
-  await writeFile(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  const bundlePath = join(out, 'bundle.json');
+  const manifestPath = join(out, 'manifest.json');
+  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
 
-  return {
-    manifest,
-    bundlePath: join(out, 'bundle.json'),
-    manifestPath: join(out, 'manifest.json'),
-    bundleSha,
-  };
+  // Writing is the one step that touches the caller's disk, and it fails for reasons the
+  // survey cannot foresee: an existing file where a directory was asked for, a read-only
+  // parent, a full disk. It gets the same named failure the walk does, and no stack trace.
+  try {
+    await mkdir(out, { recursive: true });
+  } catch (error) {
+    return { manifest, bundlePath, manifestPath, bundleSha, failure: { path: out, error: reasonFor(error) } };
+  }
+
+  // Staged and renamed into place, so a failure partway through cannot leave a bundle.json
+  // that no manifest pins. The staged names carry the pid so two runs cannot collide.
+  const stagedBundle = `${bundlePath}.${process.pid}.tmp`;
+  const stagedManifest = `${manifestPath}.${process.pid}.tmp`;
+  const discard = async (path) => { await unlink(path).catch(() => {}); };
+
+  let target = bundlePath;
+  let placed = false;
+  try {
+    await writeFile(stagedBundle, bundleText);
+    target = manifestPath;
+    await writeFile(stagedManifest, manifestText);
+    target = bundlePath;
+    await rename(stagedBundle, bundlePath);
+    placed = true;
+    target = manifestPath;
+    await rename(stagedManifest, manifestPath);
+  } catch (error) {
+    await discard(stagedBundle);
+    await discard(stagedManifest);
+    // A placed bundle without its manifest is the artifact this ordering exists to avoid.
+    if (placed) await discard(bundlePath);
+    return { manifest, bundlePath, manifestPath, bundleSha, failure: { path: target, error: reasonFor(error) } };
+  }
+
+  return { manifest, bundlePath, manifestPath, bundleSha, failure: null };
 }
