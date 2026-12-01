@@ -2,6 +2,9 @@
   "name": "blox",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "node scripts/build-public.mjs"
+  },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "tesseract.js": "^7.0.0",
