@@ -393,9 +393,15 @@ function surveyCss(source, tax, path) {
 function surveyHtml(source, tax, path) {
   const parsed = parseHtml(source);
 
-  const tagGroups = new Map();
-  for (const [kind, tags] of Object.entries(tax?.languages?.html?.tags ?? {})) {
-    for (const tag of tags) tagGroups.set(String(tag).toLowerCase(), kind);
+  // A tag is classified into the domain the taxonomy files it under, and the domain is
+  // where the group comes from. Every element used to land in one 'element' bucket that
+  // named nothing in the taxonomy: a form and a table read the same, carried no
+  // definition, and could not be asked for by the word that means them.
+  const tagDomains = new Map();
+  for (const [kind, spec] of Object.entries(tax?.languages?.html?.tags ?? {})) {
+    const tags = Array.isArray(spec) ? spec : spec?.tags ?? [];
+    const group = Array.isArray(spec) ? null : spec?.group ?? null;
+    for (const tag of tags) tagDomains.set(String(tag).toLowerCase(), { kind, group });
   }
 
   const byNode = new Map((tax?.languages?.html?.kinds ?? []).map((k) => [k.node, k]));
@@ -411,8 +417,9 @@ function surveyHtml(source, tax, path) {
       if (node.unterminated) {
         unclaimedReason = 'tag never closes: an attribute quote opened and did not close, so everything after it is swallowed';
       } else {
-        kind = tagGroups.get(node.tag) ?? null;
-        group = 'element';
+        const domain = tagDomains.get(node.tag) ?? null;
+        kind = domain?.kind ?? null;
+        group = domain?.group ?? null;
         if (!kind) unclaimedReason = `tag <${node.tag}> is not in the taxonomy`;
       }
     } else if (node.type === 'raw-content') {
@@ -640,6 +647,10 @@ function finish(source, language, path, ranges, extra = {}) {
     end: r.end,
     kind: r.kind ?? null,
     group: r.group ?? null,
+    // The name a unit already answers to — a heading's text, an element's tag, a JSON
+    // key. Extraction reads it as the field or section the unit is, so it belongs on the
+    // record and not only on the range list.
+    name: r.name ?? null,
     hash: hash(source.slice(r.start, r.end)),
     head: source.slice(r.start, Math.min(r.end, r.start + 72)).replace(/\s+/g, ' ').trim(),
   }));

@@ -1,5 +1,5 @@
 {
-  "version": "0.6.0",
+  "version": "0.7.0",
   "note": "Data, not code. A block kind is a claim about a node. Coverage rises by editing this file, never by touching the engine.",
   "groups": {
     "module": "imports and exports: what this file takes from, or gives to, another file",
@@ -14,7 +14,15 @@
     "structure": "headings, keys and labels that organise the content",
     "embedded": "script or style carried inside a document",
     "code": "a fenced code block, quoted rather than executed",
-    "record": "one data row: the unit a table is counted in"
+    "record": "one data row: the unit a table is counted in",
+    "document": "the shell a page is built in: html, head and body",
+    "metadata": "declarations about the document rather than content in it",
+    "sectioning": "headings and the regions they open: where a reader is in the page",
+    "media": "linked and embedded media: a picture, a player, a frame",
+    "table": "a table: its rows, its cells and the caption that names it",
+    "form": "controls a reader fills in, and the labels that name them",
+    "interactive": "an element that opens, closes, or is filled in later",
+    "svg": "vector geometry carried inside the page"
   },
   "languages": {
     "js": {
@@ -64,15 +72,15 @@
         { "kind": "html.style", "node": "raw-content", "group": "embedded", "when": { "tag": "style" } }
       ],
       "tags": {
-        "html.element.document": ["html", "head", "body"],
-        "html.element.metadata": ["base", "link", "meta", "title", "style", "script", "noscript"],
-        "html.element.sectioning": ["section", "nav", "article", "aside", "header", "footer", "main", "h1", "h2", "h3", "h4", "h5", "h6", "hgroup", "address"],
-        "html.element.text": ["p", "hr", "pre", "blockquote", "ol", "ul", "menu", "li", "dl", "dt", "dd", "figure", "figcaption", "div", "span", "a", "em", "strong", "small", "s", "cite", "q", "dfn", "abbr", "ruby", "rt", "rp", "data", "time", "code", "var", "samp", "kbd", "sub", "sup", "i", "b", "u", "mark", "bdi", "bdo", "br", "wbr"],
-        "html.element.media": ["img", "picture", "source", "video", "audio", "track", "map", "area", "canvas", "iframe", "embed", "object", "param"],
-        "html.element.table": ["table", "caption", "colgroup", "col", "tbody", "thead", "tfoot", "tr", "td", "th"],
-        "html.element.form": ["form", "label", "input", "button", "select", "datalist", "optgroup", "option", "textarea", "output", "progress", "meter", "fieldset", "legend"],
-        "html.element.interactive": ["details", "summary", "dialog", "slot", "template"],
-        "html.element.svg": ["svg", "path", "g", "circle", "rect", "line", "polygon", "polyline", "ellipse", "text", "defs", "use", "symbol", "clipPath", "linearGradient", "radialGradient", "stop"]
+        "html.element.document": { "group": "document", "tags": ["html", "head", "body"] },
+        "html.element.metadata": { "group": "metadata", "tags": ["base", "link", "meta", "title", "style", "script", "noscript"] },
+        "html.element.sectioning": { "group": "sectioning", "tags": ["section", "nav", "article", "aside", "header", "footer", "main", "h1", "h2", "h3", "h4", "h5", "h6", "hgroup", "address"] },
+        "html.element.text": { "group": "content", "tags": ["p", "hr", "pre", "blockquote", "ol", "ul", "menu", "li", "dl", "dt", "dd", "figure", "figcaption", "div", "span", "a", "em", "strong", "small", "s", "cite", "q", "dfn", "abbr", "ruby", "rt", "rp", "data", "time", "code", "var", "samp", "kbd", "sub", "sup", "i", "b", "u", "mark", "bdi", "bdo", "br", "wbr"] },
+        "html.element.media": { "group": "media", "tags": ["img", "picture", "source", "video", "audio", "track", "map", "area", "canvas", "iframe", "embed", "object", "param"] },
+        "html.element.table": { "group": "table", "tags": ["table", "caption", "colgroup", "col", "tbody", "thead", "tfoot", "tr", "td", "th"] },
+        "html.element.form": { "group": "form", "tags": ["form", "label", "input", "button", "select", "datalist", "optgroup", "option", "textarea", "output", "progress", "meter", "fieldset", "legend"] },
+        "html.element.interactive": { "group": "interactive", "tags": ["details", "summary", "dialog", "slot", "template"] },
+        "html.element.svg": { "group": "svg", "tags": ["svg", "path", "g", "circle", "rect", "line", "polygon", "polyline", "ellipse", "text", "defs", "use", "symbol", "clipPath", "linearGradient", "radialGradient", "stop"] }
       }
     },
     "md": {

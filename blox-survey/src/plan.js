@@ -66,6 +66,12 @@ function kindGroups(report, taxonomy) {
     for (const spec of language.kinds ?? []) {
       if (spec.kind && spec.group) map.set(spec.kind, spec.group);
     }
+    // HTML files its element kinds under the tag domains rather than under `kinds`: the
+    // tag says which domain it belongs to, and that domain is the group a plan selects
+    // by. Reading only `kinds` left every HTML domain unresolvable.
+    for (const [kind, spec] of Object.entries(language.tags ?? {})) {
+      if (kind && spec && typeof spec === 'object' && spec.group) map.set(kind, spec.group);
+    }
   }
   for (const record of report?.records ?? []) {
     if (record.kind && record.group) map.set(record.kind, record.group);
@@ -77,6 +83,8 @@ export function buildPlan(report, spec = null, { taxonomy = null, limit = 1000 }
   const selection = parseSelection(spec);
   const records = (report?.records ?? []).slice(0, limit);
   const groups = kindGroups(report, taxonomy);
+  // Containment, by index, so a selected unit carries the section it sits in.
+  const places = new Map((report?.tree?.nodes ?? []).map((node) => [node.index, node]));
 
   const knownKinds = new Set(Object.keys(report?.kinds ?? {}));
   for (const record of records) if (record.kind) knownKinds.add(record.kind);
@@ -124,6 +132,11 @@ export function buildPlan(report, spec = null, { taxonomy = null, limit = 1000 }
         end: record.end,
         kind,
         group,
+        name: record.name ?? null,
+        // Depth and parent are the tree pass-2 already built: a caller extracting a field
+        // wants the row or section it is under, and an offset alone cannot say that.
+        depth: places.get(record.index)?.depth ?? null,
+        parent: places.get(record.index)?.parent ?? null,
         hash: record.hash ?? null,
       });
     } else {
@@ -193,10 +206,30 @@ export function extractUnits(report, { spec = null, taxonomy = null, text = null
     return null;
   };
 
+  // The enclosing units, nearest first: a cell under its row under its table, a paragraph
+  // under the heading that names it. Extraction reads a value in the section it is in, so
+  // the chain travels with the unit instead of being rebuilt by every caller.
+  const places = new Map((report?.tree?.nodes ?? []).map((node) => [node.index, node]));
+  const named = new Map((report?.records ?? []).map((record) => [record.index, record]));
+  const under = (unit) => {
+    const chain = [];
+    const seen = new Set([unit.index]);
+    let node = places.get(unit.index);
+    while (node && node.parent && !seen.has(node.parent)) {
+      seen.add(node.parent);
+      node = places.get(node.parent);
+      if (!node) break;
+      const record = named.get(node.index);
+      chain.push({ index: node.index, kind: record?.kind ?? null, name: record?.name ?? null });
+      if (chain.length >= 4) break;
+    }
+    return chain;
+  };
+
   const units = [];
   for (const unit of chosen) {
     if (source == null) {
-      units.push({ ...unit, page: pageOf(unit.start), chars: null, text: null });
+      units.push({ ...unit, page: pageOf(unit.start), context: under(unit), chars: null, text: null });
       continue;
     }
     // Once the budget is spent, stop: an entry with empty text reads like an empty unit,
@@ -212,7 +245,7 @@ export function extractUnits(report, { spec = null, taxonomy = null, text = null
     }
     budget -= body.length;
     chars += body.length;
-    units.push({ ...unit, page: pageOf(unit.start), chars: body.length, text: body });
+    units.push({ ...unit, page: pageOf(unit.start), context: under(unit), chars: body.length, text: body });
   }
 
   return {

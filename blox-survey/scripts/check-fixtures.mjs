@@ -550,5 +550,73 @@ console.log('plan contract');
   is(pdfUnits.units.every((unit) => unit.page === 1), 'extract: every unit names its page', JSON.stringify(pdfUnits.units.map((unit) => unit.page)));
 }
 
+// Pass 2 classified every HTML element into one 'element' group that names nothing in the
+// taxonomy: a form and a table read the same, neither carried a definition, and a plan
+// could not ask for either by the word that means it. The tag's domain is the group now,
+// and it travels with the unit into extraction together with the units that contain it.
+console.log('pass 2: domains, and what extraction is handed');
+{
+  const bytesOf = (source, name) => surveyAny(new TextEncoder().encode(source), { name, taxonomy, grammar: {} });
+
+  const HTML = `<!doctype html>
+<html><head><title>Petition</title></head>
+<body>
+<section><h1>Petition for change of name</h1><p>Case 2026-4471</p></section>
+<form action="/submit">
+<label for="name">Petitioner</label>
+<input id="name" name="name" value="R. Pettigrew">
+<button type="submit">File</button>
+</form>
+<table><caption>Amounts</caption><tr><th>Field</th><th>Value</th></tr><tr><td>Amount</td><td>4820.00</td></tr></table>
+</body></html>
+`;
+  const petition = await bytesOf(HTML, 'petition.html');
+  rebuilds(petition, 'petition.html');
+
+  is(petition.kinds['html.element.form'] === 4, 'petition.html: four form controls classified', JSON.stringify(petition.kinds));
+  is(petition.kinds['html.element.table'] === 8, 'petition.html: eight table elements classified', JSON.stringify(petition.kinds));
+
+  // The domain is the group. 'element' is not a word in the taxonomy, and it is gone.
+  const groupOf = new Map(petition.records.filter((r) => r.kind).map((r) => [r.kind, r.group]));
+  is(groupOf.get('html.element.form') === 'form', 'petition.html: a form is filed under the form domain', String(groupOf.get('html.element.form')));
+  is(groupOf.get('html.element.table') === 'table', 'petition.html: a table is filed under the table domain', String(groupOf.get('html.element.table')));
+  is(groupOf.get('html.element.sectioning') === 'sectioning', 'petition.html: a section is filed under the sectioning domain', String(groupOf.get('html.element.sectioning')));
+  is(groupOf.get('html.element.text') === 'content', 'petition.html: a paragraph is filed under content', String(groupOf.get('html.element.text')));
+  is(!petition.records.some((r) => r.group === 'element'), 'petition.html: nothing lands in the old element bucket');
+  is(typeof taxonomy.groups.form === 'string' && typeof taxonomy.groups.table === 'string', 'taxonomy: every html domain has a definition');
+
+  // A record carries the name it already answered to, so extraction reads a field's tag.
+  is(petition.records.find((r) => r.kind === 'html.element.form')?.name === 'form', 'petition.html: the record keeps the element name');
+
+  const form = buildPlan(petition, 'form', { taxonomy });
+  is(form.selection.unknown.length === 0, 'plan: the form domain is a word the taxonomy knows', JSON.stringify(form.selection.unknown));
+  is(form.selected.units === 4, 'plan: selecting form takes exactly the form controls', String(form.selected.units));
+  is(form.units.every((u) => u.group === 'form' && u.kind === 'html.element.form'), 'plan: every selected unit is in the form domain');
+  is(form.kinds.find((k) => k.kind === 'html.element.form')?.definition === taxonomy.groups.form, 'plan: the form row carries the taxonomy definition');
+  is(form.units[1]?.name === 'label', 'plan: a selected unit names the element it is', String(form.units[1]?.name));
+  is(form.units.every((u) => typeof u.depth === 'number' && typeof u.parent === 'number'), 'plan: every selected unit knows its depth and parent', JSON.stringify(form.units.map((u) => [u.depth, u.parent])));
+
+  // A domain the taxonomy names but this file does not carry selects nothing, and is not
+  // reported as an unknown word: the difference between "no svg here" and "no such word".
+  const svg = buildPlan(petition, 'svg', { taxonomy });
+  is(svg.selected.units === 0 && svg.selection.unknown.length === 0, 'plan: a known domain the file lacks selects nothing and stays known', JSON.stringify(svg.selection));
+
+  // Extraction hands back the section a unit sits in, not only its offset.
+  const cells = extractUnits(petition, { spec: 'html.element.table', taxonomy, text: petition.text });
+  const td = cells.units.find((u) => u.name === 'td');
+  is(td?.context?.[0]?.name === 'tr' && td?.context?.[1]?.name === 'table', 'extract: a cell arrives under its row and its table', JSON.stringify(td?.context));
+  is(td?.context?.[0]?.kind === 'html.element.table', 'extract: the containing row is classified in the table domain', String(td?.context?.[0]?.kind));
+
+  // The same seam on a document: a paragraph is handed the heading that names it.
+  const dates = await bytesOf('# Notice\n\n## Dates\n\nFiled 2026-11-02.\n', 'dates.md');
+  const blocks = extractUnits(dates, { spec: 'md.block', taxonomy, text: dates.text });
+  is(blocks.units[0]?.context?.[0]?.name === 'h2 Dates', 'extract: a paragraph arrives under its heading', JSON.stringify(blocks.units[0]?.context));
+
+  // A tag the taxonomy does not name is still a gap, and it is not filed anywhere.
+  const odd = await bytesOf('<marquee>hail</marquee>\n', 'odd.html');
+  is(!odd.records.some((r) => r.group === 'element'), 'odd.html: an unnamed tag is not filed in a group it was never given', JSON.stringify(odd.records.map((r) => [r.kind, r.group])));
+  is(odd.anonymousCount >= 1, 'odd.html: the unnamed tag is reported as a taxonomy gap', String(odd.anonymousCount));
+}
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);
