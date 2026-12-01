@@ -123,6 +123,10 @@ export function detectLanguage(source, path = '') {
     if (JS_DECLARATION.test(source.slice(0, 4096))) return 'js';
     return 'text';
   }
+  // With no family guessed there is nothing for a script's own declarations to yield to,
+  // so they are read here as well: `console.log("\u2026")` around a plain string matched no
+  // keyword, no family and no other format, and fell through every branch to text.
+  if (JS_DECLARATION.test(source.slice(0, 4096))) return 'js';
   if (/\b(import|export|const|let|var|function|class|async|await)\b|=>/.test(source.slice(0, 4096))) return 'js';
   if (sniffCsv(source)) return 'csv';
   return 'text';

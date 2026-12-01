@@ -504,6 +504,25 @@ console.log('unnamed modules and parse errors');
     is(css.looks === undefined, `stylesheet with ${label}: no other family is claimed`, String(css.looks));
     is(css.kinds[kind] === 1, `stylesheet with ${label}: classified as ${kind}`, JSON.stringify(css.kinds));
   }
+
+  // A script whose only marker is a call has no import, no declaration and no family to
+  // name it: `console.log("\u2026")` matched no keyword branch either, so it fell through
+  // every check to text. The call is the evidence, and it needs its parentheses.
+  for (const [label, source] of [
+    ['console.log with a plain string', 'console.log("hello");\n'],
+    ['console.log without a semicolon', 'console.log("hello")'],
+    ['a different console method', 'console.warn("careful");\n'],
+  ]) {
+    const call = await surveyBytes(source);
+    is(call.language === 'js', `a script whose only marker is ${label}: read as js`, call.language);
+    is(call.looks === undefined, `a script whose only marker is ${label}: no family is claimed`, String(call.looks));
+    is(call.kinds['js.expression'] === 1, `a script whose only marker is ${label}: the call is classified`, JSON.stringify(call.kinds));
+  }
+
+  // The name without the call is prose, and has to stay prose.
+  const prose = await surveyBytes('The docs say to call console.log with a string.\n');
+  is(prose.language === 'text', 'a sentence naming console.log is not read as js', prose.language);
+  is(prose.kinds['text.block'] === 1, 'a sentence naming console.log: surveyed as one text block', JSON.stringify(prose.kinds));
 }
 
 console.log('plan contract');
