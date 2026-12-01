@@ -1,7 +1,7 @@
 name: deploy
 
-# Push to main runs the survey gate and then redeploys the Worker.
-# Pull requests run the gate only — nothing is deployed from a branch.
+# Pull requests run the survey gate. Nothing is deployed from a branch, and
+# nothing is deployed from a push to main: a deploy is a person asking for one.
 on:
   pull_request:
     branches: [main]
