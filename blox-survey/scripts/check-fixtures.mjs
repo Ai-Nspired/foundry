@@ -6,8 +6,9 @@
 // Run: node blox-survey/scripts/check-fixtures.mjs
 // Exits non-zero on the first failed group, printing every assertion it did check.
 
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { surveyAny } from '../src/ingest.js';
@@ -15,6 +16,7 @@ import { scanPages } from '../src/ocr-gate.js';
 import { mergeOcrText } from '../src/ocr-merge.js';
 import { buildPlan, extractUnits } from '../src/plan.js';
 import { reconstruct } from '../src/reconstruct.js';
+import { buildBundle } from '../src/bundle.js';
 import { createHash } from 'node:crypto';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -167,6 +169,34 @@ console.log('rebuild');
   // A mismatch must be visible, not assumed: rebuilding a changed text gives a new hash.
   const tampered = Buffer.from('name,role\nAda,admin\n');
   is(sha(reconstruct(known).bytes) !== sha(tampered), 'rebuild: a changed file does not verify');
+}
+
+console.log('bundle');
+{
+  const out = await mkdtemp(join(tmpdir(), 'survey-bundle-'));
+  try {
+    const { manifest } = await buildBundle([FIXTURES], { outDir: out, root: FIXTURES, taxonomy, grammar: {} });
+
+    is(manifest.schema === 'survey.manifest/1', 'bundle: the manifest names its schema');
+    is(manifest.files.length >= 9, 'bundle: every fixture was surveyed', `${manifest.files.length} file(s)`);
+    is(manifest.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256)), 'bundle: every file carries the sha256 of its bytes');
+    is(manifest.totals.roundTripFailed === 0, 'bundle: no fixture failed its round trip');
+
+    const bom = manifest.files.find((f) => f.path === 'bom.csv');
+    is(bom?.rebuild?.exact === true && bom?.rebuild?.charset === 'utf-8', 'bundle: bom.csv verified byte for byte');
+
+    const pdf = manifest.files.find((f) => f.path === 'twocol.pdf');
+    is(pdf?.rebuild?.supported === false, 'bundle: a container is refused, not faked');
+
+    const written = await readFile(join(out, 'bundle.json'));
+    is(createHash('sha256').update(written).digest('hex') === manifest.bundle.sha256, 'bundle: the manifest pins the bundle it wrote');
+
+    const parsed = JSON.parse(written);
+    const text = parsed.files.find((f) => f.path === 'bom.csv')?.report?.text;
+    is(typeof text === 'string' && text.startsWith('name,role'), 'bundle: the text is in the bundle, not only the ranges');
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
 }
 
 console.log('plan contract');

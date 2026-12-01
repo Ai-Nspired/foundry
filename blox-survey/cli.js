@@ -3,13 +3,16 @@
 //   node cli.js <file...>          human report
 //   node cli.js --json <file...>   machine report
 //   node cli.js --reconstruct <file...>  prove the file can be rebuilt byte for byte
+//   node cli.js <dir...>           survey a directory into bundle.json + manifest.json
+//                                  (--out <dir> chooses where; default ./survey-bundle)
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { VERSION } from './src/survey.js';
 import { surveyAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
 import { reconstruct } from './src/reconstruct.js';
+import { buildBundle } from './src/bundle.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
 const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.meta.url), 'utf8'));
@@ -18,11 +21,52 @@ const args = process.argv.slice(2);
 const asJson = args.includes('--json');
 const plain = args.includes('--plain');
 const checkRebuild = args.includes('--reconstruct');
-const files = args.filter((a) => !a.startsWith('--'));
+
+// `--out` is the one flag that owns the argument after it, so it is taken out before the
+// rest are read as paths.
+let outDir = 'survey-bundle';
+const files = [];
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i] === '--out') {
+    outDir = args[i + 1];
+    i += 1;
+    if (!outDir || outDir.startsWith('--')) {
+      console.error('usage: --out needs a directory');
+      process.exit(2);
+    }
+    continue;
+  }
+  if (args[i].startsWith('--')) continue;
+  files.push(args[i]);
+}
 
 if (!files.length) {
-  console.error('usage: node cli.js [--json] <file...>');
+  console.error('usage: node cli.js [--json|--plain|--reconstruct] [--out <dir>] <file|dir...>');
   process.exit(2);
+}
+
+const num = (n) => n.toLocaleString('en-US');
+const size = (bytes) => (bytes >= 1024 * 1024
+  ? `${(bytes / 1024 / 1024).toFixed(1)} MiB`
+  : `${(bytes / 1024).toFixed(1)} KiB`);
+
+// A directory argument means bundle mode: every path is walked and surveyed into one
+// artifact, instead of printing a report per file. Files named beside it are taken as given.
+const isDirectory = (path) => {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+if (files.some(isDirectory)) {
+  const result = await buildBundle(files, { outDir, root: process.cwd(), taxonomy, grammar, plain });
+
+  if (asJson) process.stdout.write(`${JSON.stringify(result.manifest, null, 2)}\n`);
+  else printBundle(result);
+
+  exitBundle(result);
 }
 
 // The programmatic entry point. Same engine the page uses, so an agent and a person
@@ -63,8 +107,6 @@ const bar = (pct) => {
   const filled = Math.round((pct / 100) * 24);
   return '[' + '#'.repeat(filled) + '-'.repeat(24 - filled) + ']';
 };
-
-const num = (n) => n.toLocaleString('en-US');
 
 for (const r of reports) {
   console.log('');
@@ -223,4 +265,53 @@ function exitAfterGate(reports) {
   }
 
   process.exit(broken.length || notExact.length ? 1 : 0);
+}
+
+function printBundle({ manifest, bundlePath, manifestPath, bundleSha }) {
+  const t = manifest.totals;
+  const languages = Object.keys(t.languages).length;
+
+  console.log('');
+  console.log(`bundle  ${num(t.files)} file(s) · ${size(t.bytes)} · ${languages} language(s) · ${num(t.skipped)} skipped`);
+
+  for (const [language, count] of Object.entries(t.languages)) {
+    console.log(`  ${String(language).padEnd(10)} ${String(num(count)).padStart(5)} file(s)`);
+  }
+
+  console.log(`  round-trip  ${num(t.files - t.roundTripFailed)} pass · ${num(t.roundTripFailed)} FAIL`);
+  console.log(`  rebuild     ${num(t.rebuildExact)} exact · ${num(t.rebuildLossy)} lossy · ${num(t.rebuildRefused)} refused${t.rebuildMismatched ? ` · ${num(t.rebuildMismatched)} DIFFER` : ''}`);
+  console.log(`  wrote ${bundlePath}  ${size(manifest.bundle.bytes)}  sha ${bundleSha.slice(0, 16)}`);
+  console.log(`        ${manifestPath}`);
+
+  for (const failure of manifest.failed.slice(0, 8)) {
+    console.log(`  FAILED  ${failure.path} — ${failure.error}`);
+  }
+
+  if (manifest.skipped.length) {
+    const shown = manifest.skipped.slice(0, 8).map((entry) => `${entry.path} (${entry.reason})`);
+    const rest = manifest.skipped.length - shown.length;
+    console.log(`  skipped ${shown.join(', ')}${rest > 0 ? ` … ${rest} more` : ''}`);
+  }
+}
+
+function exitBundle({ manifest }) {
+  const broken = manifest.files.filter((f) => !f.roundTrip).map((f) => f.path);
+  const mismatched = manifest.files.filter((f) => f.rebuild?.supported && !f.rebuild.exact).map((f) => f.path);
+  const failed = manifest.failed.map((f) => f.path);
+
+  if (broken.length) {
+    console.error(`gate FAILED: ${broken.join(', ')} did not round-trip`);
+  } else {
+    console.error(`gate PASS: ${manifest.totals.files} file(s) round-tripped`);
+  }
+
+  if (mismatched.length) {
+    console.error(`rebuild FAILED: ${mismatched.join(', ')} did not come back byte for byte`);
+  }
+
+  if (failed.length) {
+    console.error(`survey FAILED: ${failed.join(', ')} could not be read`);
+  }
+
+  process.exit(broken.length || mismatched.length || failed.length ? 1 : 0);
 }
