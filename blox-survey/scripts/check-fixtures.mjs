@@ -413,9 +413,9 @@ console.log('bundle root is canonical');
 
 console.log('unnamed modules and parse errors');
 {
-  // The two sources are written here rather than kept in fixtures/: the bundle group
-  // below asserts the fixture corpus exactly, and both of these are about the door with
-  // no filename — a fixture's own extension would answer the question for it.
+  // The sources are written here rather than kept in fixtures/: the bundle group below
+  // asserts the fixture corpus exactly, and these are about the door with no filename —
+  // a fixture's own extension would answer the question for it.
   const module = [
     'import { readFile } from "node:fs/promises";',
     '',
@@ -449,6 +449,27 @@ console.log('unnamed modules and parse errors');
     truncated.parseError?.message,
   );
   is(/^Unexpected token/.test(truncated.parseError?.message ?? ''), 'truncated module: the module parse error is reported', truncated.parseError?.message);
+
+  // A plain script has no import/export to name it, so the family guess is what has to
+  // yield: `select … from` inside a string used to relabel the whole file "looks like sql"
+  // and survey it as text.
+  const script = [
+    '// builds the query the report runs',
+    'function queryFor(name) {',
+    '  const sql = "select id, name from users where active = 1";',
+    '  return sql;',
+    '}',
+    '',
+  ].join('\n');
+  const plain = await surveyBytes(script);
+  is(plain.language === 'js', 'plain script with a SQL string: read as js, not sql', plain.language);
+  is(plain.looks === undefined, 'plain script with a SQL string: no family is claimed', String(plain.looks));
+  is(plain.kinds['js.function'] === 1, 'plain script with a SQL string: the function is classified', JSON.stringify(plain.kinds));
+
+  // And the guess still has to work where it is right: a real statement, nothing of JS.
+  const sql = await surveyBytes('select id, name from users where active = 1;\n');
+  is(sql.language === 'text', 'a genuine SQL statement is still surveyed as text', sql.language);
+  is(sql.looks === 'sql', 'a genuine SQL statement still names its family', String(sql.looks));
 }
 
 console.log('plan contract');

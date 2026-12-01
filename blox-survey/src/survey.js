@@ -72,6 +72,11 @@ export function looksLikeFamily(source) {
 // languages too, so they stay the later fallback rather than counting as this evidence.
 const JS_MODULE = /(?:^|\n)\s*(?:import\s+(?:[\w*{][^;\n]*?\bfrom\s+)?["'][^"'\n]+["']|export\s+(?:default|const|let|var|function|class|async|\{|\*}))/;
 
+// A plain script has no import/export to name it, so its own declarations are the
+// evidence: a function declaration, a const/let/var initialiser, require(),
+// module.exports, or a semicolon-terminated return. No family below produces these.
+const JS_DECLARATION = /(?:^|\n)\s*(?:function\s*[\w$]*\s*\(|(?:const|let|var)\s+[\w${][^;\n]*=|module\.exports|require\s*\()|(?:^|\n)\s*return\b[^\n]*;/;
+
 export function detectLanguage(source, path = '') {
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
 
@@ -95,7 +100,15 @@ export function detectLanguage(source, path = '') {
   }
   // A recognisable other language must not be claimed as JavaScript just because it
   // contains the word "class". Name it, survey it as text, and say so in the report.
-  if (looksLikeFamily(source)) return 'text';
+  const family = looksLikeFamily(source);
+  if (family) {
+    // `sql`, `yaml` and `toml` are named by content that turns up inside JS strings and
+    // template literals all the time, so a plain script's own declarations outrank them.
+    // The structural families (def/class, fn/impl, package/func, public class, <?php)
+    // keep their say: that is syntax, not a word inside a string.
+    const loose = family === 'sql' || family === 'yaml' || family === 'toml';
+    if (!loose || !JS_DECLARATION.test(source.slice(0, 4096))) return 'text';
+  }
   if (/\b(import|export|const|let|var|function|class|async|await)\b|=>/.test(source.slice(0, 4096))) return 'js';
   if (sniffCsv(source)) return 'csv';
   return 'text';
