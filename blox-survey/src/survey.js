@@ -67,6 +67,11 @@ export function looksLikeFamily(source) {
   return null;
 }
 
+// Module syntax only a JS module produces: `import … from "…"`, a bare `import "…"`, or
+// an `export` declaration. Deliberately narrow — `=>` and bare keywords appear in other
+// languages too, so they stay the later fallback rather than counting as this evidence.
+const JS_MODULE = /(?:^|\n)\s*(?:import\s+(?:[\w*{][^;\n]*?\bfrom\s+)?["'][^"'\n]+["']|export\s+(?:default|const|let|var|function|class|async|\{|\*}))/;
+
 export function detectLanguage(source, path = '') {
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
 
@@ -81,6 +86,10 @@ export function detectLanguage(source, path = '') {
   if (/^</.test(head) && /<\/[a-z][a-z0-9-]*>|<[a-z][a-z0-9-]*\s+[^>]*>|<[a-z][a-z0-9-]*\/>/.test(head)) return 'html';
   if (/^[{[]/.test(head) && /"[^"]*"\s*:/.test(source.slice(0, 2048))) return 'json';
   if (/^#{1,6}\s+\S/m.test(source.slice(0, 2048))) return 'md';
+  // An import or export statement is evidence only a JS module produces, and it has to be
+  // read before the family guess below: that guess scans for `select … from` anywhere in
+  // the first 8 KB, so a module with a SQL string in it was reported as "looks like sql".
+  if (JS_MODULE.test(source.slice(0, 4096))) return 'js';
   if (/^[@.:#a-z][^{};]*\{/i.test(source.slice(0, 512)) && !/=>|\bfunction\b|\bconst\b|\blet\b/.test(source.slice(0, 512))) {
     return 'css';
   }

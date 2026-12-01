@@ -17,6 +17,7 @@ export function parseJs(source) {
   };
 
   let lastError = null;
+  let moduleError = null;
 
   for (const sourceType of ['module', 'script']) {
     tokens.length = 0;
@@ -25,12 +26,15 @@ export function parseJs(source) {
       const ast = acorn.parse(source, { ...base, sourceType });
       return { ast, tokens, comments, sourceType, error: null };
     } catch (e) {
-      lastError = { message: e.message, pos: typeof e.pos === 'number' ? e.pos : null };
+      const failure = { message: e.message, pos: typeof e.pos === 'number' ? e.pos : null };
       // acorn reports one error per attempt; keep the first (module) failure, it is
-      // usually the more informative one for modern code.
-      if (!lastError.first) lastError.first = { ...lastError };
+      // usually the more informative one for modern code. The script attempt always
+      // fails at the first `import`, wherever the real fault is, so it is only the
+      // fallback for a source that failed in neither mode for a reason it can state.
+      if (!moduleError) moduleError = failure;
+      lastError = failure;
     }
   }
 
-  return { ast: null, tokens, comments, sourceType: null, error: lastError };
+  return { ast: null, tokens, comments, sourceType: null, error: moduleError ?? lastError };
 }
