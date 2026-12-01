@@ -79,11 +79,6 @@ jobs:
       # other failure is, and has to stop the job here instead of surfacing one step later
       # at `wrangler deploy` with a message about the token.
       # Token also needs: Workers R2 Storage → Edit, Queues → Edit.
-      # The Worker binds an R2 bucket and a Queue consumer, so both have to exist before
-      # it can deploy. Creating a resource that is already there is not an error; every
-      # other failure is, and has to stop the job here instead of surfacing one step later
-      # at `wrangler deploy` with a message about the token.
-      # Token also needs: Workers R2 Storage → Edit, Queues → Edit.
       - name: ensure bucket, queue and the pdf trigger
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
