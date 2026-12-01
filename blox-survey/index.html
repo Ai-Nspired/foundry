@@ -156,7 +156,7 @@
   <header>
     <div class="mark">
       <h1>Survey</h1>
-      <span class="ver">v0.4</span>
+      <span class="ver">v0.5</span>
     </div>
     <p>Pre-determination, before extraction and before any decision: parse, walk, classify, measure. Compute only — no model, no network, same input, same report. Upload a file to see what the machine can currently name, and what it cannot.</p>
     <div class="legend">
@@ -219,7 +219,7 @@
   </div>
 
   <div class="foot">
-    <span>survey 0.4 · taxonomy <span id="taxver">—</span></span>
+    <span>survey 0.5 · taxonomy <span id="taxver">—</span></span>
     <span>parser: acorn 8.14.0 (vendored)</span>
     <span>api: POST /api/survey</span>
     <span>nothing leaves this page</span>
@@ -236,6 +236,7 @@ import { surveyAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
 import { ocrPdf } from './src/ocr.js';
 import { buildPlan, extractUnits } from './src/plan.js';
+import { reconstruct } from './src/reconstruct.js';
 
 const $ = (id) => document.getElementById(id);
 const zone = $('zone'), fileInput = $('file'), list = $('list'), out = $('out');
@@ -705,10 +706,12 @@ function paintSelection() {
         <button class="ghost" data-none="1" type="button">none</button>
         <button class="ghost" data-copy="1" type="button">copy plan</button>
         <button class="ghost" data-run="1" type="button">extract selected</button>
+        <button class="ghost" data-rebuild="1" type="button">rebuild &amp; verify</button>
         <span>tokens: ${tokens.length ? esc(tokens.join(' ')) : 'everything'}</span>
       </div>
     </div>
     <div class="selbar"><span>groups:</span>${groupBar}</div>
+    <div id="rebuildOut" class="callout note" hidden></div>
     <table><tr><th></th><th>kind</th><th>group</th><th>picked</th><th>bytes</th><th></th></tr>${kindRows}</table>
     <details id="selRecords" ${s.selOpen ? 'open' : ''}><summary>per-unit checkboxes — ${num((r.records ?? []).length)} listed</summary>
       <div class="picks"><table><tr><th></th><th>#</th><th>kind</th><th>start</th><th>len</th><th>begins</th></tr>${unitRows}</table></div>
@@ -769,6 +772,34 @@ function paintSelection() {
         (cut.truncated ? '\n\n… truncated at 200,000 characters' : '')
       : 'this format keeps its text out of the report; use /api/extract to read it';
     paintSelection();
+  });
+
+  // Rebuild runs in the tab against the bytes the tab already holds, so the guarantee
+  // costs nothing to offer: no request, no server parse, just the hash comparison.
+  box.querySelector('[data-rebuild]')?.addEventListener('click', async () => {
+    const target = box.querySelector('#rebuildOut');
+    const built = reconstruct(s.report);
+
+    if (!built.supported) {
+      target.hidden = false;
+      target.className = 'callout warn';
+      target.innerHTML = `<strong>not rebuildable</strong>${esc(built.reason)} — the original bytes are the archive, not the survey.`;
+      return;
+    }
+
+    const original = s.buffer ? new Uint8Array(s.buffer) : new TextEncoder().encode(s.text ?? '');
+    const digest = async (bytes) =>
+      [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+    const [before, after] = await Promise.all([digest(original), digest(built.bytes)]);
+    const match = before === after;
+
+    target.hidden = false;
+    target.className = match ? 'callout pass' : 'callout fail';
+    target.innerHTML = `<strong>${match ? 'byte-identical' : 'differs'}</strong>` +
+      `${esc(built.encoding.charset)}${built.encoding.bom ? ' + BOM' : ''} · ${kib(built.bytes.length)} · ` +
+      `sha ${esc(after.slice(0, 16))}${match ? '' : ` · original ${esc(before.slice(0, 16))}`}` +
+      `${built.lossy ? ' · lossy: substituted characters could not be restored' : ''}`;
   });
 
   const records = box.querySelector('#selRecords');

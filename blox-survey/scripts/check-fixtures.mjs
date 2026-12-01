@@ -6,17 +6,24 @@
 // Run: node blox-survey/scripts/check-fixtures.mjs
 // Exits non-zero on the first failed group, printing every assertion it did check.
 
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { surveyAny } from '../src/ingest.js';
 import { scanPages } from '../src/ocr-gate.js';
 import { mergeOcrText } from '../src/ocr-merge.js';
 import { buildPlan, extractUnits } from '../src/plan.js';
+import { reconstruct } from '../src/reconstruct.js';
+import { buildBundle } from '../src/bundle.js';
+import { createHash } from 'node:crypto';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(HERE, '..', 'fixtures');
+const CLI = join(HERE, '..', 'cli.js');
 const taxonomy = createRequire(import.meta.url)('../src/taxonomy.json');
 
 let checks = 0;
@@ -132,6 +139,269 @@ console.log('ocr gate and merge');
   const sure = mergeOcrText(report, new Map([[1, { text, confidence: 91 }]]), { path: 'scan.pdf', taxonomy, grammar: {} });
   is(scanPages(sure).status === 'done', 'high confidence is done', scanPages(sure).status);
   is(sure.pdf?.pages?.[0]?.ocrConfidence === 91, 'the page keeps its confidence');
+}
+
+console.log('rebuild');
+{
+  const sha = (value) => createHash('sha256').update(Buffer.from(value)).digest('hex');
+
+  // The guarantee, stated as a test: bytes in, same bytes out, hash compared.
+  for (const [file, charset] of [
+    ['bom.csv', 'utf-8'],
+    ['utf16.csv', 'utf-16le'],
+    ['latin1.txt', 'windows-1252'],
+  ]) {
+    const bytes = await readFile(join(FIXTURES, file));
+    const rebuilt = reconstruct(await survey(file));
+    is(rebuilt.supported, `${file}: rebuildable`);
+    is(rebuilt.encoding.charset === charset, `${file}: rebuilt as ${charset}`, rebuilt.encoding.charset);
+    is(sha(rebuilt.bytes) === sha(bytes), `${file}: byte-identical`, `${sha(rebuilt.bytes).slice(0, 16)} vs ${sha(bytes).slice(0, 16)}`);
+  }
+
+  const known = await survey('bom.csv');
+  const rebuilt = reconstruct(known);
+  is(Buffer.from(rebuilt.bytes)[0] === 0xef, 'bom.csv: the byte-order mark is put back');
+
+  // A container is refused rather than faked.
+  for (const [file, language] of [['twocol.pdf', 'pdf'], ['appeal.rtf', 'rtf'], ['third-party/simple.doc', 'doc']]) {
+    const report = await survey(file);
+    const verdict = reconstruct(report);
+    is(!verdict.supported && verdict.reason.includes(language), `${file}: refused as a container`, verdict.reason);
+  }
+
+  // A mismatch must be visible, not assumed: rebuilding a changed text gives a new hash.
+  const tampered = Buffer.from('name,role\nAda,admin\n');
+  is(sha(reconstruct(known).bytes) !== sha(tampered), 'rebuild: a changed file does not verify');
+}
+
+console.log('bundle');
+{
+  const out = await mkdtemp(join(tmpdir(), 'survey-bundle-'));
+  try {
+    const { manifest } = await buildBundle([FIXTURES], { outDir: out, taxonomy, grammar: {} });
+    // The walk canonicalises: compare against what the fixtures directory really is.
+    const fixturesReal = await realpath(FIXTURES);
+
+    is(manifest.schema === 'survey.manifest/1', 'bundle: the manifest names its schema');
+
+    // The corpus is fixed, so the walk is compared to it exactly: a fixture dropped from
+    // the bundle fails here instead of quietly shrinking the count.
+    const expected = [
+      'README.md', 'appeal.eml', 'appeal.rtf', 'bom.csv', 'latin1.txt', 'onecol.pdf',
+      'scan.pdf', 'third-party/Simple.xls', 'third-party/simple.doc', 'twocol.pdf', 'utf16.csv',
+    ].sort();
+    is(
+      JSON.stringify(manifest.files.map((f) => f.path)) === JSON.stringify(expected),
+      'bundle: exactly the fixture corpus was surveyed',
+      manifest.files.map((f) => f.path).join(', '),
+    );
+
+    // The digest has to be the file's own, not merely 64 hex characters.
+    const misreported = [];
+    for (const file of manifest.files) {
+      const bytes = await readFile(join(FIXTURES, file.path));
+      if (file.sha256 !== createHash('sha256').update(bytes).digest('hex')) misreported.push(`${file.path} (sha256)`);
+      if (file.bytes !== bytes.length) misreported.push(`${file.path} (size)`);
+    }
+    is(misreported.length === 0, 'bundle: every sha256 and size is the file\'s own', misreported.join(', '));
+
+    is(manifest.totals.roundTripFailed === 0, 'bundle: no fixture failed its round trip');
+    is(
+      manifest.totals.files === manifest.files.length
+        && manifest.totals.bytes === manifest.files.reduce((n, f) => n + f.bytes, 0)
+        && Object.values(manifest.totals.languages).reduce((n, c) => n + c, 0) === manifest.files.length,
+      'bundle: the totals agree with the file list',
+    );
+    is(
+      manifest.totals.rebuildExact === 4 && manifest.totals.rebuildRefused === 7 && manifest.totals.rebuildMismatched === 0,
+      'bundle: rebuild verdicts are the expected 4 exact and 7 refused',
+      `${manifest.totals.rebuildExact} exact / ${manifest.totals.rebuildRefused} refused`,
+    );
+
+    const bom = manifest.files.find((f) => f.path === 'bom.csv');
+    is(bom?.rebuild?.exact === true && bom?.rebuild?.charset === 'utf-8', 'bundle: bom.csv verified byte for byte');
+
+    const pdf = manifest.files.find((f) => f.path === 'twocol.pdf');
+    is(pdf?.rebuild?.supported === false, 'bundle: a container is refused, not faked');
+
+    const written = await readFile(join(out, 'bundle.json'));
+    is(createHash('sha256').update(written).digest('hex') === manifest.bundle.sha256, 'bundle: the manifest pins the bundle it wrote');
+
+    const parsed = JSON.parse(written);
+    const text = parsed.files.find((f) => f.path === 'bom.csv')?.report?.text;
+    is(typeof text === 'string' && text.startsWith('name,role'), 'bundle: the text is in the bundle, not only the ranges');
+
+    // A bad path is one named failure, not the end of the run.
+    const partial = await buildBundle([FIXTURES, join(FIXTURES, 'does-not-exist.txt')], {
+      outDir: out,
+      taxonomy,
+      grammar: {},
+    });
+    const missing = partial.manifest.failed.find((f) => f.path === 'does-not-exist.txt');
+    is(missing?.error === 'no such file or directory', 'bundle: a missing path is a named failure', missing?.error);
+    is(partial.manifest.files.length === manifest.files.length, 'bundle: the rest of the tree is still surveyed');
+
+    // The flag means nothing to a bundle, so it is refused rather than ignored.
+    const rejected = spawnSync(process.execPath, [CLI, FIXTURES, '--reconstruct'], { encoding: 'utf8' });
+    is(rejected.status === 2, 'cli: --reconstruct with a directory is rejected', String(rejected.status));
+    is(/reconstruct applies to file arguments/.test(rejected.stderr ?? ''), 'cli: the rejection says why');
+
+    // File mode names the same failures instead of printing a stack trace.
+    const missingFile = join(FIXTURES, 'does-not-exist.txt');
+    const alone = spawnSync(process.execPath, [CLI, missingFile], { encoding: 'utf8' });
+    is(alone.status === 1, 'cli: a missing file exits 1', String(alone.status));
+    is(
+      /no such file or directory/.test(alone.stderr ?? '') && !/^\s+at /m.test(alone.stderr ?? ''),
+      'cli: the missing file is named, with no stack trace',
+    );
+
+    const mixed = spawnSync(process.execPath, [CLI, missingFile, join(FIXTURES, 'bom.csv')], { encoding: 'utf8' });
+    is(mixed.status === 1 && /round-trip PASS/.test(mixed.stdout ?? ''), 'cli: the other named file is still surveyed');
+
+    // The hash identifies the tree's content, not the moment of the run.
+    is(parsed.generatedAt === undefined, 'bundle: the timestamp lives in the manifest, not the hashed body');
+    const again = await buildBundle([FIXTURES], { outDir: out, taxonomy, grammar: {} });
+    is(
+      again.manifest.bundle.sha256 === manifest.bundle.sha256,
+      'bundle: the same tree hashes the same twice',
+      `${again.manifest.bundle.sha256.slice(0, 8)} vs ${manifest.bundle.sha256.slice(0, 8)}`,
+    );
+
+    // The root follows the tree that was walked, not the shell it was run from.
+    is(manifest.root === fixturesReal, 'bundle: root is the tree that was walked', manifest.root);
+
+    const cwdA = await mkdtemp(join(tmpdir(), 'survey-cwd-a-'));
+    const cwdB = await mkdtemp(join(tmpdir(), 'survey-cwd-b-'));
+    const fromRepo = spawnSync(process.execPath, [CLI, FIXTURES, '--out', cwdA], { cwd: join(FIXTURES, '..'), encoding: 'utf8' });
+    const fromTmp = spawnSync(process.execPath, [CLI, FIXTURES, '--out', cwdB], { cwd: tmpdir(), encoding: 'utf8' });
+    is(fromRepo.status === 0 && fromTmp.status === 0, 'cli: the same tree surveys from two working directories');
+
+    const manifestA = JSON.parse(await readFile(join(cwdA, 'manifest.json'), 'utf8'));
+    const manifestB = JSON.parse(await readFile(join(cwdB, 'manifest.json'), 'utf8'));
+    is(
+      manifestA.root === manifestB.root && manifestA.root === fixturesReal,
+      'bundle: another working directory does not move the root',
+      `${manifestA.root} vs ${manifestB.root}`,
+    );
+    is(manifestA.bundle.sha256 === manifestB.bundle.sha256, 'bundle: another working directory does not change the hash');
+    is(manifestA.files.every((f) => !f.path.startsWith('..')), 'bundle: no path escapes the root');
+
+    await rm(cwdA, { recursive: true, force: true });
+    await rm(cwdB, { recursive: true, force: true });
+
+    // --out is honest in every form it can arrive in.
+    const equals = spawnSync(process.execPath, [CLI, FIXTURES, `--out=${out}`], { encoding: 'utf8' });
+    is(equals.status === 2, 'cli: --out=DIR is rejected', String(equals.status));
+
+    const fileModeOut = spawnSync(process.execPath, [CLI, join(FIXTURES, 'bom.csv'), '--out', out], { encoding: 'utf8' });
+    is(fileModeOut.status === 2, 'cli: --out in file mode is rejected', String(fileModeOut.status));
+
+    const blockedDir = await mkdtemp(join(tmpdir(), 'survey-out-'));
+    const blockedPath = join(blockedDir, 'not-a-directory');
+    await writeFile(blockedPath, '');
+    const blocked = spawnSync(process.execPath, [CLI, FIXTURES, '--out', blockedPath], { encoding: 'utf8' });
+    is(
+      blocked.status === 1 && /survey FAILED: .* — already exists and is not a directory/.test(blocked.stderr ?? ''),
+      'cli: a failed write is one named line and exit 1',
+      (blocked.stderr ?? '').split('\n')[0],
+    );
+    is(!/^\s+at /m.test(blocked.stderr ?? ''), 'cli: a failed write prints no stack trace');
+    await rm(blockedDir, { recursive: true, force: true });
+
+    const emptyDir = await mkdtemp(join(tmpdir(), 'survey-empty-'));
+    const emptyOut = await mkdtemp(join(tmpdir(), 'survey-empty-out-'));
+    const empty = spawnSync(process.execPath, [CLI, emptyDir, '--out', emptyOut], { encoding: 'utf8' });
+    is(empty.status === 0 && !/gate PASS/.test(empty.stderr ?? ''), 'cli: an empty directory does not claim a pass');
+    await rm(emptyDir, { recursive: true, force: true });
+    await rm(emptyOut, { recursive: true, force: true });
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
+}
+
+console.log('bundle skips and dedupe');
+{
+  const tree = await mkdtemp(join(tmpdir(), 'survey-tree-'));
+  try {
+    await mkdir(join(tree, 'node_modules'));
+    await writeFile(join(tree, 'node_modules', 'pkg.js'), 'export const x = 1;\n');
+    await writeFile(join(tree, 'empty.txt'), '');
+    await writeFile(join(tree, 'small.txt'), 'hello\n');
+    await writeFile(join(tree, 'big.txt'), 'x'.repeat(200));
+    await symlink(join(tree, 'small.txt'), join(tree, 'link.txt'));
+
+    const out = join(tree, 'out');
+    const first = await buildBundle([tree], { outDir: out, maxBytes: 64, taxonomy, grammar: {} });
+    is(
+      JSON.stringify(first.manifest.files.map((f) => f.path)) === JSON.stringify(['empty.txt', 'small.txt']),
+      'bundle: only the small regular files are surveyed',
+      first.manifest.files.map((f) => f.path).join(', '),
+    );
+
+    const reasons = Object.fromEntries(first.manifest.skipped.map((s) => [s.path, s.reason]));
+    is(reasons['big.txt'] === 'over 64 bytes', 'bundle: the size ceiling names what it skipped', reasons['big.txt']);
+    is(reasons['link.txt'] === 'symlink: not followed', 'bundle: a symlink is named, not followed', reasons['link.txt']);
+    is(reasons['node_modules'] === 'directory skipped by name', 'bundle: node_modules is skipped by name', reasons['node_modules']);
+
+    const emptyFile = first.manifest.files.find((f) => f.path === 'empty.txt');
+    is(emptyFile?.ranges === 0 && emptyFile?.roundTrip === true, 'bundle: an empty file surveys cleanly');
+
+    // The same tree named twice is walked once, and a rerun does not survey its own output.
+    const second = await buildBundle([tree, tree], { outDir: out, maxBytes: 64, taxonomy, grammar: {} });
+    is(second.manifest.files.length === 2, 'bundle: the same tree twice is surveyed once', String(second.manifest.files.length));
+    is(
+      second.manifest.skipped.some((s) => s.path === 'out' && s.reason === 'output directory'),
+      'bundle: a rerun skips the output directory it wrote',
+      second.manifest.skipped.map((s) => s.path).join(', '),
+    );
+  } finally {
+    await rm(tree, { recursive: true, force: true });
+  }
+}
+
+console.log('bundle root is canonical');
+{
+  const tree = await mkdtemp(join(tmpdir(), 'survey-canon-'));
+  try {
+    await mkdir(join(tree, 'a'));
+    await writeFile(join(tree, 'a', 'x.txt'), 'hello\n');
+    await symlink(join(tree, 'a'), join(tree, 'link'));
+
+    const plain = await buildBundle([join(tree, 'a')], { outDir: join(tree, 'out-plain'), taxonomy, grammar: {} });
+    const viaLink = await buildBundle([join(tree, 'link')], { outDir: join(tree, 'out-link'), taxonomy, grammar: {} });
+    is(viaLink.manifest.root === plain.manifest.root, 'bundle: a symlinked directory keeps the root', `${viaLink.manifest.root} vs ${plain.manifest.root}`);
+    is(viaLink.manifest.bundle.sha256 === plain.manifest.bundle.sha256, 'bundle: a symlinked directory keeps the hash');
+
+    // A relative path that does not exist is a failure, not a candidate for the root.
+    const elsewhere = await mkdtemp(join(tmpdir(), 'survey-elsewhere-'));
+    const run = spawnSync(
+      process.execPath,
+      [CLI, join(tree, 'a'), 'missing.txt', '--out', join(tree, 'out-missing')],
+      { cwd: elsewhere, encoding: 'utf8' },
+    );
+    is(run.status === 1, 'cli: a missing relative path still exits 1', String(run.status));
+
+    const withMissing = JSON.parse(await readFile(join(tree, 'out-missing', 'manifest.json'), 'utf8'));
+    is(withMissing.root === plain.manifest.root, 'bundle: a missing relative path cannot move the root', withMissing.root);
+    is(withMissing.bundle.sha256 === plain.manifest.bundle.sha256, 'bundle: a missing relative path cannot change the hash');
+    is(/missing\.txt$/.test(withMissing.failed[0]?.path ?? ''), 'bundle: the missing path is still named', withMissing.failed[0]?.path);
+    await rm(elsewhere, { recursive: true, force: true });
+
+    // A write that fails leaves nothing behind that looks like a finished bundle.
+    const blocked = join(tree, 'out-blocked');
+    await mkdir(join(blocked, 'manifest.json'), { recursive: true });
+    const failedWrite = spawnSync(process.execPath, [CLI, join(tree, 'a'), '--out', blocked], { encoding: 'utf8' });
+    is(failedWrite.status === 1, 'cli: a failed write exits 1', String(failedWrite.status));
+    is(
+      /survey FAILED: .*manifest\.json — is a directory, not a file/.test(failedWrite.stderr ?? ''),
+      'cli: EISDIR reads as a sentence, not a Node error dump',
+      (failedWrite.stderr ?? '').split('\n')[0],
+    );
+    is(!/^\s+at /m.test(failedWrite.stderr ?? ''), 'cli: a failed write prints no stack trace');
+    is(!existsSync(join(blocked, 'bundle.json')), 'bundle: a failed write leaves no unpinned bundle');
+  } finally {
+    await rm(tree, { recursive: true, force: true });
+  }
 }
 
 console.log('plan contract');

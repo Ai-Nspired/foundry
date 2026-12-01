@@ -2,11 +2,17 @@
 // survey — compute-only pre-determination: parse, walk, classify, measure.
 //   node cli.js <file...>          human report
 //   node cli.js --json <file...>   machine report
+//   node cli.js --reconstruct <file...>  prove the file can be rebuilt byte for byte
+//   node cli.js <dir...>           survey a directory into bundle.json + manifest.json
+//                                  (--out <dir> chooses where; default ./survey-bundle)
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { VERSION } from './src/survey.js';
 import { surveyAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
+import { reconstruct } from './src/reconstruct.js';
+import { buildBundle, reasonFor } from './src/bundle.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
 const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.meta.url), 'utf8'));
@@ -14,34 +20,130 @@ const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.met
 const args = process.argv.slice(2);
 const asJson = args.includes('--json');
 const plain = args.includes('--plain');
-const files = args.filter((a) => !a.startsWith('--'));
+const checkRebuild = args.includes('--reconstruct');
+
+// `--out` is the one flag that owns the argument after it, so it is taken out before the
+// rest are read as paths.
+let outDir = 'survey-bundle';
+let outGiven = false;
+const files = [];
+for (let i = 0; i < args.length; i += 1) {
+  // `--out=dir` would otherwise be skipped as an unknown flag and the run would quietly
+  // write to the default directory instead of the one asked for.
+  if (args[i].startsWith('--out=')) {
+    console.error('usage: --out takes a separate directory argument, e.g. --out survey-bundle');
+    process.exit(2);
+  }
+  if (args[i] === '--out') {
+    outGiven = true;
+    outDir = args[i + 1];
+    i += 1;
+    if (!outDir || outDir.startsWith('--')) {
+      console.error('usage: --out needs a directory');
+      process.exit(2);
+    }
+    continue;
+  }
+  if (args[i].startsWith('--')) continue;
+  files.push(args[i]);
+}
 
 if (!files.length) {
-  console.error('usage: node cli.js [--json] <file...>');
+  console.error('usage: node cli.js [--json|--plain|--reconstruct] [--out <dir>] <file|dir...>');
+  process.exit(2);
+}
+
+const num = (n) => n.toLocaleString('en-US');
+const size = (bytes) => (bytes >= 1024 * 1024
+  ? `${(bytes / 1024 / 1024).toFixed(1)} MiB`
+  : `${(bytes / 1024).toFixed(1)} KiB`);
+
+// A directory argument means bundle mode: every path is walked and surveyed into one
+// artifact, instead of printing a report per file. Files named beside it are taken as given.
+const isDirectory = (path) => {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+if (files.some(isDirectory)) {
+  // A bundle already records a rebuild verdict for every file, so the flag cannot add
+  // anything here. Rejecting it is better than accepting it and doing nothing.
+  if (checkRebuild) {
+    console.error('--reconstruct applies to file arguments; a directory run already records a rebuild for every file in manifest.json');
+    process.exit(2);
+  }
+
+  const result = await buildBundle(files, { outDir, taxonomy, grammar, plain });
+
+  // Nothing reached the disk, so there is no bundle to describe: one named line, exit 1.
+  if (result.failure) {
+    console.error(`survey FAILED: ${result.failure.path} — ${result.failure.error}`);
+    process.exit(1);
+  }
+
+  if (asJson) process.stdout.write(`${JSON.stringify(result.manifest, null, 2)}\n`);
+  else printBundle(result);
+
+  exitBundle(result);
+}
+
+// File mode writes nothing, so the flag is refused rather than accepted and ignored.
+if (outGiven) {
+  console.error('--out only applies when a directory is surveyed; file mode writes no bundle');
   process.exit(2);
 }
 
 // The programmatic entry point. Same engine the page uses, so an agent and a person
 // get the same report from the same bytes.
 const reports = [];
+const unreadable = [];
 for (const file of files) {
-  const bytes = readFileSync(file);
+  let bytes;
+  try {
+    bytes = readFileSync(file);
+  } catch (error) {
+    // Named, not a stack trace; the other files named on the command line are still
+    // surveyed, because one typo should not hide them.
+    unreadable.push({ path: file, error: reasonFor(error) });
+    continue;
+  }
+
   const report = await surveyAny(bytes, { name: file, taxonomy, grammar });
   if (plain) delete report.tree;
+
+  if (checkRebuild) {
+    const built = reconstruct(report);
+    if (!built.supported) {
+      report.rebuild = { supported: false, reason: built.reason };
+    } else {
+      const sha = (value) => createHash('sha256').update(Buffer.from(value)).digest('hex');
+      report.rebuild = {
+        supported: true,
+        exact: sha(built.bytes) === sha(bytes),
+        charset: built.encoding.charset,
+        bom: built.encoding.bom,
+        lossy: built.lossy,
+        bytes: built.bytes.length,
+        sha256: sha(built.bytes),
+      };
+    }
+  }
+
   reports.push(report);
 }
 
 if (asJson) {
   process.stdout.write(JSON.stringify({ version: VERSION, reports }, null, 2) + '\n');
-  process.exit(gate(reports));
+  process.exit(gate(reports, unreadable));
 }
 
 const bar = (pct) => {
   const filled = Math.round((pct / 100) * 24);
   return '[' + '#'.repeat(filled) + '-'.repeat(24 - filled) + ']';
 };
-
-const num = (n) => n.toLocaleString('en-US');
 
 for (const r of reports) {
   console.log('');
@@ -107,6 +209,14 @@ for (const r of reports) {
   console.log(`  coverage ${String(c.pct).padStart(5)}%  ${bar(c.pct)}  claimed ${num(c.claimed)}  unclaimed ${num(c.unclaimed)}  trivia ${num(c.trivia)}`);
   console.log(`  round-trip ${r.selftest.pass ? 'PASS' : 'FAIL'}  h=${r.selftest.inputHash}${r.selftest.vacuous ? '  (vacuous: no ranges)' : ''}  drift ${r.selftest.drift}`);
 
+  if (r.rebuild) {
+    if (!r.rebuild.supported) {
+      console.log(`  rebuild n/a — ${r.rebuild.reason}`);
+    } else {
+      console.log(`  rebuild ${r.rebuild.exact ? 'EXACT' : 'DIFFERS'}  ${r.rebuild.charset}${r.rebuild.bom ? ' + BOM' : ''}  ${num(r.rebuild.bytes)} B  sha ${r.rebuild.sha256.slice(0, 16)}${r.rebuild.lossy ? '  (lossy: substitutions)' : ''}`);
+    }
+  }
+
   const kinds = Object.entries(r.kinds).sort((a, b) => b[1] - a[1]);
   if (kinds.length) {
     console.log('  kinds: ' + kinds.map(([k, n]) => `${k}×${n}`).join('  '));
@@ -167,22 +277,86 @@ for (const r of reports) {
   }
 }
 
-console.log('');
-exitAfterGate(reports);
+if (reports.length) console.log('');
+exitAfterGate(reports, unreadable);
 
 // The gate is narrow on purpose: it fails only when the extractor's own ranges stop
-// round-tripping. Findings in the surveyed files (a truncated tag, a script that will
-// not parse) are reported but do not block a static deploy.
-function gate(reports) {
-  return reports.every((r) => r.selftest?.pass) ? 0 : 1;
+// round-tripping, or a file named on the command line could not be read. Findings in the
+// surveyed files (a truncated tag, a script that will not parse) are reported but do not
+// block a static deploy.
+function gate(reports, unreadable = []) {
+  return reports.every((r) => r.selftest?.pass) && !unreadable.length ? 0 : 1;
 }
 
-function exitAfterGate(reports) {
+function exitAfterGate(reports, unreadable = []) {
   const broken = reports.filter((r) => !r.selftest?.pass);
+  const notExact = reports.filter((r) => r.rebuild?.supported && !r.rebuild.exact);
+
+  if (unreadable.length) {
+    console.error(`survey FAILED: ${unreadable.map((f) => `${f.path} — ${f.error}`).join(', ')}`);
+  }
+
   if (broken.length) {
     console.error(`gate FAILED: ${broken.map((r) => r.path).join(', ')} did not round-trip`);
-  } else {
+  } else if (reports.length) {
+    // Saying "PASS: 0 file(s)" when every named file was unreadable would be a false
+    // comfort; the failure line above is the whole story then.
     console.error(`gate PASS: ${reports.length} file(s) round-tripped`);
   }
-  process.exit(broken.length ? 1 : 0);
+
+  if (notExact.length) {
+    console.error(`rebuild FAILED: ${notExact.map((r) => r.path).join(', ')} did not come back byte for byte`);
+  }
+
+  process.exit(broken.length || notExact.length || unreadable.length ? 1 : 0);
+}
+
+function printBundle({ manifest, bundlePath, manifestPath, bundleSha }) {
+  const t = manifest.totals;
+  const languages = Object.keys(t.languages).length;
+
+  console.log('');
+  console.log(`bundle  ${num(t.files)} file(s) · ${size(t.bytes)} · ${languages} language(s) · ${num(t.skipped)} skipped`);
+
+  for (const [language, count] of Object.entries(t.languages)) {
+    console.log(`  ${String(language).padEnd(10)} ${String(num(count)).padStart(5)} file(s)`);
+  }
+
+  console.log(`  round-trip  ${num(t.files - t.roundTripFailed)} pass · ${num(t.roundTripFailed)} FAIL`);
+  console.log(`  rebuild     ${num(t.rebuildExact)} exact · ${num(t.rebuildLossy)} lossy · ${num(t.rebuildRefused)} refused${t.rebuildMismatched ? ` · ${num(t.rebuildMismatched)} DIFFER` : ''}`);
+  console.log(`  wrote ${bundlePath}  ${size(manifest.bundle.bytes)}  sha ${bundleSha.slice(0, 16)}`);
+  console.log(`        ${manifestPath}`);
+
+  for (const failure of manifest.failed.slice(0, 8)) {
+    console.log(`  FAILED  ${failure.path} — ${failure.error}`);
+  }
+
+  if (manifest.skipped.length) {
+    const shown = manifest.skipped.slice(0, 8).map((entry) => `${entry.path} (${entry.reason})`);
+    const rest = manifest.skipped.length - shown.length;
+    console.log(`  skipped ${shown.join(', ')}${rest > 0 ? ` … ${rest} more` : ''}`);
+  }
+}
+
+function exitBundle({ manifest }) {
+  const broken = manifest.files.filter((f) => !f.roundTrip).map((f) => f.path);
+  const mismatched = manifest.files.filter((f) => f.rebuild?.supported && !f.rebuild.exact).map((f) => f.path);
+  const failed = manifest.failed.map((f) => f.path);
+
+  if (broken.length) {
+    console.error(`gate FAILED: ${broken.join(', ')} did not round-trip`);
+  } else if (manifest.totals.files) {
+    // An empty tree is not a pass worth announcing.
+    console.error(`gate PASS: ${manifest.totals.files} file(s) round-tripped`);
+  }
+
+  if (mismatched.length) {
+    console.error(`rebuild FAILED: ${mismatched.join(', ')} did not come back byte for byte`);
+  }
+
+  if (failed.length) {
+    console.error(`survey FAILED: ${failed.join(', ')} could not be read`);
+  }
+
+  process.exit(broken.length || mismatched.length || failed.length ? 1 : 0);
 }

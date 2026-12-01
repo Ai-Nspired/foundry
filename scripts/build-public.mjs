@@ -15,9 +15,10 @@ const OUT = join(ROOT, 'public');
 const FILES = ['index.html', 'code-blox.html', 'code-blox-js.html', 'LICENSE'];
 const DIRS = ['blox-survey'];
 // cli.js and the API worker are server/host code: they are bundled into the Worker by
-// Wrangler, not published as files.
+// Wrangler, not published as files. src/bundle.js is host code too — it reads directories
+// from disk, which a page cannot do.
 // Fixtures and their checker stay in the repo: they are test inputs, not site assets.
-const EXCLUDE = new Set(['blox-survey/cli.js', 'blox-survey/worker', 'blox-survey/fixtures', 'blox-survey/scripts']);
+const EXCLUDE = new Set(['blox-survey/cli.js', 'blox-survey/src/bundle.js', 'blox-survey/worker', 'blox-survey/fixtures', 'blox-survey/scripts']);
 
 await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT, { recursive: true });
