@@ -411,6 +411,46 @@ console.log('bundle root is canonical');
   }
 }
 
+console.log('unnamed modules and parse errors');
+{
+  // The two sources are written here rather than kept in fixtures/: the bundle group
+  // below asserts the fixture corpus exactly, and both of these are about the door with
+  // no filename — a fixture's own extension would answer the question for it.
+  const module = [
+    'import { readFile } from "node:fs/promises";',
+    '',
+    'const QUERY = `select id, name from users where active = 1;`;',
+    '',
+    'export const load = async (file) => readFile(file, "utf8") + QUERY;',
+    '',
+  ].join('\n');
+  const surveyBytes = (source, name = '') => surveyAny(new TextEncoder().encode(source), { name, taxonomy, grammar: {} });
+
+  // A module's own syntax outranks a family guess. The guess scans for `select … from`
+  // anywhere in the first 8 KB, so a SQL string inside a template literal used to report
+  // a whole module as "looks like sql" and survey it as text.
+  const report = await surveyBytes(module);
+  is(report.language === 'js', 'module with a SQL template: module syntax wins over the SQL-shaped string', report.language);
+  is(report.looks === undefined, 'module with a SQL template: no other family is claimed', String(report.looks));
+  is(report.kinds['js.module'] === 2, 'module with a SQL template: both module statements are classified', JSON.stringify(report.kinds));
+
+  // A truncated module fails in module mode for its own reason (here, the cut inside
+  // `export const`). The script attempt fails at the first `import`, and reporting that
+  // error would point at a line that is perfectly valid.
+  // Named, deliberately: the parse path is what is under test here, and an unnamed file
+  // would be answering the detection question instead.
+  const truncated = await surveyBytes(module.slice(0, module.indexOf('export const load') + 'export const'.length), 'truncated.js');
+  is(truncated.language === 'js', 'truncated module: still read as js', truncated.language);
+  is(truncated.complete === false, 'truncated module: the report says it is not complete');
+  is(truncated.parseError?.line === 5, 'truncated module: the fault lands on the line that was cut', String(truncated.parseError?.line));
+  is(
+    !/may appear only with 'sourceType: module'/.test(truncated.parseError?.message ?? ''),
+    "truncated module: the script attempt's error is not the one reported",
+    truncated.parseError?.message,
+  );
+  is(/^Unexpected token/.test(truncated.parseError?.message ?? ''), 'truncated module: the module parse error is reported', truncated.parseError?.message);
+}
+
 console.log('plan contract');
 {
   const report = await survey('appeal.rtf');
