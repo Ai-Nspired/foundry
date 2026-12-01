@@ -17,8 +17,8 @@ import { surveyAny } from './ingest.js';
 import { reconstruct } from './reconstruct.js';
 import { VERSION } from './survey.js';
 
-export const BUNDLE_SCHEMA = 'survey.bundle/1';
-export const MANIFEST_SCHEMA = 'survey.manifest/1';
+const BUNDLE_SCHEMA = 'survey.bundle/1';
+const MANIFEST_SCHEMA = 'survey.manifest/1';
 
 // One file, not a corpus: the same ceiling the upload door enforces, so a bundle cannot
 // quietly carry something the API would refuse.
@@ -176,8 +176,6 @@ function summarise(manifestFiles) {
     rebuildLossy: manifestFiles.filter((file) => file.rebuild.supported && file.rebuild.lossy).length,
     rebuildMismatched: manifestFiles.filter((file) => file.rebuild.supported && !file.rebuild.exact).length,
     rebuildRefused: manifestFiles.filter((file) => !file.rebuild.supported).length,
-    skipped: 0,
-    failed: 0,
   };
 }
 
@@ -215,17 +213,21 @@ export async function buildBundle(paths, {
 
       // Rebuild now, while the bytes are in hand: `exact` is the tool's own claim being
       // checked against the file it was made from, not a promise about it.
-      const rebuild = rebuilt.supported
-        ? {
-            supported: true,
-            exact: digest(rebuilt.bytes) === sha256,
-            bytes: rebuilt.bytes.length,
-            sha256: digest(rebuilt.bytes),
-            charset: rebuilt.encoding.charset,
-            bom: rebuilt.encoding.bom,
-            lossy: rebuilt.lossy,
-          }
-        : { supported: false, reason: rebuilt.reason };
+      let rebuild;
+      if (rebuilt.supported) {
+        const rebuiltSha = digest(rebuilt.bytes);
+        rebuild = {
+          supported: true,
+          exact: rebuiltSha === sha256,
+          bytes: rebuilt.bytes.length,
+          sha256: rebuiltSha,
+          charset: rebuilt.encoding.charset,
+          bom: rebuilt.encoding.bom,
+          lossy: rebuilt.lossy,
+        };
+      } else {
+        rebuild = { supported: false, reason: rebuilt.reason };
+      }
 
       const body = { ...report, text: report.text };
       if (plain) delete body.tree;
@@ -255,9 +257,8 @@ export async function buildBundle(paths, {
 
   failed.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
-  const totals = summarise(manifestFiles);
-  totals.skipped = skipped.length;
-  totals.failed = failed.length;
+  // The walk's own counts belong to the same summary, not assigned onto it afterwards.
+  const totals = { ...summarise(manifestFiles), skipped: skipped.length, failed: failed.length };
 
   // No timestamp in the bundle: its sha256 is meant to identify this tree's content, and a
   // clock inside the hashed bytes would make an unchanged tree hash differently on every
