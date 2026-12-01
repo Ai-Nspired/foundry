@@ -41,6 +41,28 @@ const INBOX_PREFIX = 'by-hash/';
 const WRITE_PATHS = new Set(['/api/survey', '/api/extract', '/api/upload', '/api/ocr-result', '/api/diff', '/api/reconstruct']);
 const RATE = { write: 60, read: 240, windowMs: 60_000 };
 
+// Every route this Worker answers, described once. The health document hands back this
+// map, and a 404 hands back its paths, so a route cannot be served without being
+// advertised: the two lists used to be written separately and had drifted.
+const ROUTE_DOCS = {
+  'POST /api/survey': 'bytes in, report out, parsed in the request',
+  'POST /api/extract': 'bytes in, selected units with their text out',
+  'GET /api/extract?key=': 'the stored answer instead of the bytes, so OCR text reaches extraction',
+  'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; consumer parses via R2 + Queue`,
+  'GET /api/result?key=': 'the stored answer for a queued key',
+  'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
+  'POST /api/diff': 'two surveys in (key or text), structural changes out',
+  'GET /api/file?key=': 'the original bytes for a key, so a browser can OCR them',
+  'POST /api/ocr-result?key=': 'pages read in a browser, merged into the stored answer',
+  'POST /api/reconstruct?name=': 'survey bytes, rebuild the file, return it with both hashes',
+  'GET /api/reconstruct?key=': 'same for a queued file, compared against the stored original',
+};
+
+const ROUTE_PATHS = [
+  '/api/health',
+  ...new Set(Object.keys(ROUTE_DOCS).map((entry) => entry.slice(entry.indexOf(' ') + 1).split('?')[0])),
+];
+
 // Reconstruction is the one feature with an off switch, because it is the one that parses
 // the file a second time and hands bytes back. RECONSTRUCT=0 removes the route without
 // touching anything else: /api/file still serves the stored original.
@@ -249,19 +271,7 @@ export default {
           statuses: ['done', 'needs-ocr', 'review'],
           note: 'review means OCR read the page but its mean confidence was below the floor',
         },
-        routes: {
-          'POST /api/survey': 'bytes in, report out, parsed in the request',
-          'POST /api/extract': 'bytes in, selected units with their text out',
-          'GET /api/extract?key=': 'the stored answer instead of the bytes, so OCR text reaches extraction',
-          'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; consumer parses via R2 + Queue`,
-          'GET /api/result?key=': 'the stored answer for a queued key',
-          'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
-          'POST /api/diff': 'two surveys in (key or text), structural changes out',
-          'GET /api/file?key=': 'the original bytes for a key, so a browser can OCR them',
-          'POST /api/ocr-result?key=': 'pages read in a browser, merged into the stored answer',
-          'POST /api/reconstruct?name=': 'survey bytes, rebuild the file, return it with both hashes',
-          'GET /api/reconstruct?key=': 'same for a queued file, compared against the stored original',
-        },
+        routes: ROUTE_DOCS,
       });
     }
 
@@ -558,7 +568,7 @@ export default {
 
     const routes = ['/api/survey', '/api/extract'];
     if (!routes.includes(url.pathname)) {
-      return fail('E_ROUTE', `no route ${url.pathname}`, 404, { paths: ['/api/health', ...routes, '/api/upload', '/api/result', '/api/jobs', '/api/diff'] });
+      return fail('E_ROUTE', `no route ${url.pathname}`, 404, { paths: ROUTE_PATHS });
     }
     // Two ways in: the bytes themselves, or a key whose answer already exists. The
     // second is how OCR reaches extraction — the merged text lives in the stored answer,
