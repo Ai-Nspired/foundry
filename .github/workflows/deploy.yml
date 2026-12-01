@@ -3,8 +3,6 @@ name: deploy
 # Push to main runs the survey gate and then redeploys the Worker.
 # Pull requests run the gate only — nothing is deployed from a branch.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -58,7 +56,7 @@ jobs:
   deploy:
     name: deploy to cloudflare
     needs: gate
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
