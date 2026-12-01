@@ -7,6 +7,7 @@
 // Exits non-zero on the first failed group, printing every assertion it did check.
 
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -194,6 +195,35 @@ console.log('bundle');
     const parsed = JSON.parse(written);
     const text = parsed.files.find((f) => f.path === 'bom.csv')?.report?.text;
     is(typeof text === 'string' && text.startsWith('name,role'), 'bundle: the text is in the bundle, not only the ranges');
+
+    // A bad path is one named failure, not the end of the run.
+    const partial = await buildBundle([FIXTURES, join(FIXTURES, 'does-not-exist.txt')], {
+      outDir: out,
+      root: FIXTURES,
+      taxonomy,
+      grammar: {},
+    });
+    const missing = partial.manifest.failed.find((f) => f.path === 'does-not-exist.txt');
+    is(missing?.error === 'no such file or directory', 'bundle: a missing path is a named failure', missing?.error);
+    is(partial.manifest.files.length === manifest.files.length, 'bundle: the rest of the tree is still surveyed');
+
+    // The flag means nothing to a bundle, so it is refused rather than ignored.
+    const cli = join(HERE, '..', 'cli.js');
+    const rejected = spawnSync(process.execPath, [cli, FIXTURES, '--reconstruct'], { encoding: 'utf8' });
+    is(rejected.status === 2, 'cli: --reconstruct with a directory is rejected', String(rejected.status));
+    is(/reconstruct applies to file arguments/.test(rejected.stderr ?? ''), 'cli: the rejection says why');
+
+    // File mode names the same failures instead of printing a stack trace.
+    const missingFile = join(FIXTURES, 'does-not-exist.txt');
+    const alone = spawnSync(process.execPath, [cli, missingFile], { encoding: 'utf8' });
+    is(alone.status === 1, 'cli: a missing file exits 1', String(alone.status));
+    is(
+      /no such file or directory/.test(alone.stderr ?? '') && !/^\s+at /m.test(alone.stderr ?? ''),
+      'cli: the missing file is named, with no stack trace',
+    );
+
+    const mixed = spawnSync(process.execPath, [cli, missingFile, join(FIXTURES, 'bom.csv')], { encoding: 'utf8' });
+    is(mixed.status === 1 && /round-trip PASS/.test(mixed.stdout ?? ''), 'cli: the other named file is still surveyed');
   } finally {
     await rm(out, { recursive: true, force: true });
   }

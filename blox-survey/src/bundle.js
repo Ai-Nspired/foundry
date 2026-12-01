@@ -31,15 +31,33 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 const posixPath = (absolute, root) => relative(root, absolute).split(sep).join('/');
 
+// A path that will not open must not take the whole run down with it, so the error is
+// reduced to a sentence a manifest can hold. Exported because file mode names the same
+// failures the same way.
+export const reasonFor = (error) => {
+  if (error?.code === 'ENOENT') return 'no such file or directory';
+  if (error?.code === 'EACCES' || error?.code === 'EPERM') return 'permission denied';
+  if (error?.code === 'ELOOP') return 'too many symbolic links';
+  return error?.message ?? String(error);
+};
+
 async function collect(paths, { root, skipDirs, skipPaths, maxBytes }) {
   const files = [];
   const skipped = [];
+  const failed = [];
   const seen = new Set();
 
   async function visit(absolute, explicit) {
-    // An explicitly named file is surveyed even when it is a symlink; one found during the
-    // walk is not, because following links can loop and can leave the directory asked for.
-    const info = explicit ? await stat(absolute) : await lstat(absolute);
+    let info;
+    try {
+      // An explicitly named file is surveyed even when it is a symlink; one found during
+      // the walk is not, because following links can loop and can leave the directory
+      // asked for.
+      info = explicit ? await stat(absolute) : await lstat(absolute);
+    } catch (error) {
+      failed.push({ path: posixPath(absolute, root), error: reasonFor(error) });
+      return;
+    }
 
     if (info.isSymbolicLink()) {
       skipped.push({ path: posixPath(absolute, root), reason: 'symlink: not followed' });
@@ -55,7 +73,14 @@ async function collect(paths, { root, skipDirs, skipPaths, maxBytes }) {
         skipped.push({ path: posixPath(absolute, root), reason: 'directory skipped by name' });
         return;
       }
-      const entries = await readdir(absolute, { withFileTypes: true });
+      let entries;
+      try {
+        entries = await readdir(absolute, { withFileTypes: true });
+      } catch (error) {
+        // An unreadable directory is one named failure; its siblings are still surveyed.
+        failed.push({ path: posixPath(absolute, root), error: reasonFor(error) });
+        return;
+      }
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       for (const entry of entries) await visit(join(absolute, entry.name), false);
       return;
@@ -82,7 +107,7 @@ async function collect(paths, { root, skipDirs, skipPaths, maxBytes }) {
   for (const path of paths) await visit(resolve(path), true);
 
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { files, skipped };
+  return { files, skipped, failed };
 }
 
 function summarise(manifestFiles) {
@@ -119,7 +144,7 @@ export async function buildBundle(paths, {
   maxBytes = MAX_FILE_BYTES,
 } = {}) {
   const out = resolve(outDir);
-  const { files, skipped } = await collect(paths, {
+  const { files, skipped, failed: unreadable } = await collect(paths, {
     root,
     skipDirs,
     skipPaths: new Set([out]),
@@ -129,7 +154,7 @@ export async function buildBundle(paths, {
   const generatedAt = new Date().toISOString();
   const entries = [];
   const manifestFiles = [];
-  const failed = [];
+  const failed = [...unreadable];
 
   for (const file of files) {
     try {
@@ -174,9 +199,11 @@ export async function buildBundle(paths, {
         rebuild,
       });
     } catch (error) {
-      failed.push({ path: file.path, error: error?.message ?? String(error) });
+      failed.push({ path: file.path, error: reasonFor(error) });
     }
   }
+
+  failed.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
   const totals = summarise(manifestFiles);
   totals.skipped = skipped.length;

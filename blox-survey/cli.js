@@ -12,7 +12,7 @@ import { VERSION } from './src/survey.js';
 import { surveyAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
 import { reconstruct } from './src/reconstruct.js';
-import { buildBundle } from './src/bundle.js';
+import { buildBundle, reasonFor } from './src/bundle.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
 const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.meta.url), 'utf8'));
@@ -61,6 +61,13 @@ const isDirectory = (path) => {
 };
 
 if (files.some(isDirectory)) {
+  // A bundle already records a rebuild verdict for every file, so the flag cannot add
+  // anything here. Rejecting it is better than accepting it and doing nothing.
+  if (checkRebuild) {
+    console.error('--reconstruct applies to file arguments; a directory run already records a rebuild for every file in manifest.json');
+    process.exit(2);
+  }
+
   const result = await buildBundle(files, { outDir, root: process.cwd(), taxonomy, grammar, plain });
 
   if (asJson) process.stdout.write(`${JSON.stringify(result.manifest, null, 2)}\n`);
@@ -72,8 +79,18 @@ if (files.some(isDirectory)) {
 // The programmatic entry point. Same engine the page uses, so an agent and a person
 // get the same report from the same bytes.
 const reports = [];
+const unreadable = [];
 for (const file of files) {
-  const bytes = readFileSync(file);
+  let bytes;
+  try {
+    bytes = readFileSync(file);
+  } catch (error) {
+    // Named, not a stack trace; the other files named on the command line are still
+    // surveyed, because one typo should not hide them.
+    unreadable.push({ path: file, error: reasonFor(error) });
+    continue;
+  }
+
   const report = await surveyAny(bytes, { name: file, taxonomy, grammar });
   if (plain) delete report.tree;
 
@@ -100,7 +117,7 @@ for (const file of files) {
 
 if (asJson) {
   process.stdout.write(JSON.stringify({ version: VERSION, reports }, null, 2) + '\n');
-  process.exit(gate(reports));
+  process.exit(gate(reports, unreadable));
 }
 
 const bar = (pct) => {
@@ -240,23 +257,30 @@ for (const r of reports) {
   }
 }
 
-console.log('');
-exitAfterGate(reports);
+if (reports.length) console.log('');
+exitAfterGate(reports, unreadable);
 
 // The gate is narrow on purpose: it fails only when the extractor's own ranges stop
-// round-tripping. Findings in the surveyed files (a truncated tag, a script that will
-// not parse) are reported but do not block a static deploy.
-function gate(reports) {
-  return reports.every((r) => r.selftest?.pass) ? 0 : 1;
+// round-tripping, or a file named on the command line could not be read. Findings in the
+// surveyed files (a truncated tag, a script that will not parse) are reported but do not
+// block a static deploy.
+function gate(reports, unreadable = []) {
+  return reports.every((r) => r.selftest?.pass) && !unreadable.length ? 0 : 1;
 }
 
-function exitAfterGate(reports) {
+function exitAfterGate(reports, unreadable = []) {
   const broken = reports.filter((r) => !r.selftest?.pass);
   const notExact = reports.filter((r) => r.rebuild?.supported && !r.rebuild.exact);
 
+  if (unreadable.length) {
+    console.error(`survey FAILED: ${unreadable.map((f) => `${f.path} — ${f.error}`).join(', ')}`);
+  }
+
   if (broken.length) {
     console.error(`gate FAILED: ${broken.map((r) => r.path).join(', ')} did not round-trip`);
-  } else {
+  } else if (reports.length) {
+    // Saying "PASS: 0 file(s)" when every named file was unreadable would be a false
+    // comfort; the failure line above is the whole story then.
     console.error(`gate PASS: ${reports.length} file(s) round-tripped`);
   }
 
@@ -264,7 +288,7 @@ function exitAfterGate(reports) {
     console.error(`rebuild FAILED: ${notExact.map((r) => r.path).join(', ')} did not come back byte for byte`);
   }
 
-  process.exit(broken.length || notExact.length ? 1 : 0);
+  process.exit(broken.length || notExact.length || unreadable.length ? 1 : 0);
 }
 
 function printBundle({ manifest, bundlePath, manifestPath, bundleSha }) {
