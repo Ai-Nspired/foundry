@@ -78,6 +78,10 @@ const JS_MODULE = /(?:^|\n)\s*(?:import\s+(?:[\w*{][^;\n]*?\bfrom\s+)?["'][^"'\n
 // its runtimes provide (`console.log(…)`). No family below produces these.
 const JS_DECLARATION = /(?:^|\n)\s*(?:function\s*[\w$]*\s*\(|(?:const|let|var)\s+[\w${][^;\n]*=|module\.exports|require\s*\()|(?:^|\n)\s*return\b[^\n]*;|(?:^|[^\w$.])(?:console|document|window|process)\s*\.\s*[\w$]+\s*\(/;
 
+// Families matched on content that can sit inside a string or a stylesheet. They are
+// weaker evidence than syntax, so they are read after the stylesheet test below.
+const LOOSE_FAMILIES = new Set(['sql', 'yaml', 'toml']);
+
 export function detectLanguage(source, path = '') {
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
 
@@ -96,22 +100,27 @@ export function detectLanguage(source, path = '') {
   // read before the family guess below: that guess scans for `select … from` anywhere in
   // the first 8 KB, so a module with a SQL string in it was reported as "looks like sql".
   if (JS_MODULE.test(source.slice(0, 4096))) return 'js';
+
+  // A family named by structure — `public class A {`, `def f():`, `package x;` — is
+  // syntax, not a word that can drift into a selector, so it is read before the
+  // stylesheet test: a one-line Java class used to be claimed as CSS because its first
+  // line has the shape of a rule. The loose families stay behind that test, because a
+  // stylesheet really can contain them (`.foo:hover { … }` reads like YAML).
+  const family = looksLikeFamily(source);
+  if (family && !LOOSE_FAMILIES.has(family)) return 'text';
+
   if (/^[@.:#a-z][^{};]*\{/i.test(source.slice(0, 512)) && !/=>|\bfunction\b|\bconst\b|\blet\b/.test(source.slice(0, 512))) {
     return 'css';
   }
   // A recognisable other language must not be claimed as JavaScript just because it
   // contains the word "class". Name it, survey it as text, and say so in the report.
-  const family = looksLikeFamily(source);
   if (family) {
     // `sql`, `yaml` and `toml` are named by content that turns up inside JS strings and
     // template literals all the time, so a plain script's own declarations outrank them.
-    // The structural families (def/class, fn/impl, package/func, public class, <?php)
-    // keep their say: that is syntax, not a word inside a string.
-    const loose = family === 'sql' || family === 'yaml' || family === 'toml';
     // Named here rather than left to fall through: a script whose only marker is
     // `console.log(` has no declaration for the keyword check below to match, and it is
     // still JavaScript rather than SQL.
-    if (loose && JS_DECLARATION.test(source.slice(0, 4096))) return 'js';
+    if (JS_DECLARATION.test(source.slice(0, 4096))) return 'js';
     return 'text';
   }
   if (/\b(import|export|const|let|var|function|class|async|await)\b|=>/.test(source.slice(0, 4096))) return 'js';

@@ -482,6 +482,28 @@ console.log('unnamed modules and parse errors');
   const sql = await surveyBytes('select id, name from users where active = 1;\n');
   is(sql.language === 'text', 'a genuine SQL statement is still surveyed as text', sql.language);
   is(sql.looks === 'sql', 'a genuine SQL statement still names its family', String(sql.looks));
+
+  // A class declaration is syntax; a selector is punctuation at the start of a line. The
+  // stylesheet test reads the shape of the first line (`public class A {`), so it used to
+  // claim a one-line Java class as CSS before any family was consulted — while the same
+  // class written over two lines was named properly.
+  const java = await surveyBytes('public class A { void f() { } }\n');
+  is(java.language === 'text', 'one-line Java class: not claimed as css', java.language);
+  is(java.looks === 'java', 'one-line Java class: its family is named instead', String(java.looks));
+  is(java.kinds['text.block'] === 1, 'one-line Java class: surveyed as one text block', JSON.stringify(java.kinds));
+
+  // A stylesheet is still read as one. `.foo:hover { … }` also reads like YAML, so the
+  // content families now sit behind this test rather than in front of it.
+  for (const [label, sheet, kind] of [
+    ['a bare rule', 'a { color: red; }\n', 'css.rule'],
+    ['a pseudo-class selector that reads like yaml', '.foo:hover { color: blue; }\n', 'css.rule'],
+    ['a media query', '@media (min-width: 10px) { a { color: red } }\n', 'css.at-block'],
+  ]) {
+    const css = await surveyBytes(sheet);
+    is(css.language === 'css', `stylesheet with ${label}: still read as css`, css.language);
+    is(css.looks === undefined, `stylesheet with ${label}: no other family is claimed`, String(css.looks));
+    is(css.kinds[kind] === 1, `stylesheet with ${label}: classified as ${kind}`, JSON.stringify(css.kinds));
+  }
 }
 
 console.log('plan contract');
