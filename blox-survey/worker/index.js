@@ -35,6 +35,9 @@ const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_DIFF_BYTES = 4 * 1024 * 1024;
 const MAX_TEXT_CHARS = 2_000_000;
 const MAX_UNITS = 1000;
+// The question is echoed rather than interpreted, so its only cost is the bytes it rides
+// in with: a sentence is a question here, a document is a mistake worth cutting off.
+const MAX_QUESTION_CHARS = 2_000;
 const INBOX_PREFIX = 'by-hash/';
 
 // Which routes spend money: a survey, an extract, a queue write, an OCR merge, a diff.
@@ -46,7 +49,7 @@ const RATE = { write: 60, read: 240, windowMs: 60_000 };
 // advertised: the two lists used to be written separately and had drifted.
 const ROUTE_DOCS = {
   'POST /api/survey': 'bytes in, report out, parsed in the request',
-  'POST /api/extract': 'bytes in, selected units with their text out',
+  'POST /api/extract': 'bytes in, selected units with their text out; ?question= is read back on the answer, ?maxChars= is where the text stops',
   'GET /api/extract?key=': 'the stored answer instead of the bytes, so OCR text reaches extraction',
   'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; consumer parses via R2 + Queue`,
   'GET /api/result?key=': 'the stored answer for a queued key',
@@ -629,11 +632,16 @@ export default {
     // /api/extract: the plan and the text of every selected unit, in one answer. This is
     // the seam the next step reads — ranges alone still leave the caller slicing strings.
     const spec = parseSelection(url.searchParams.get('select') || url.searchParams.get('include') || '');
+    // The two fields the page shows beside the selection are read here, not left for the
+    // caller to carry: the budget is the cap this answer actually stops at, and the question
+    // is echoed on the answer so the step that reads it gets one object instead of two.
+    const question = (url.searchParams.get('question') ?? '').trim().slice(0, MAX_QUESTION_CHARS);
+    const maxChars = intParam(url, 'maxChars', MAX_TEXT_CHARS, 0, MAX_TEXT_CHARS);
     const extracted = extractUnits(report, {
       spec,
       taxonomy,
       text: storedText,
-      maxChars: MAX_TEXT_CHARS,
+      maxChars,
       limit: Math.min(limit || MAX_UNITS, MAX_UNITS),
     });
 
@@ -649,6 +657,9 @@ export default {
       ...(storedKey ? { key: storedKey } : {}),
       format: report.language,
       name,
+      // Read, not ignored: a caller that asked the route a question gets it back beside the
+      // units it is asking about.
+      ...(question ? { question } : {}),
       selectable: { kinds: Object.keys(report.kinds ?? {}), groups: [...new Set(buildPlan(report, null, { taxonomy }).kinds.map((kind) => kind.group).filter(Boolean))] },
       textAvailable: extracted.textAvailable,
       ...(url.searchParams.get('text') === '0' ? { plan: extracted.plan, units: extracted.plan.units, chars: 0, truncated: false } : extracted),

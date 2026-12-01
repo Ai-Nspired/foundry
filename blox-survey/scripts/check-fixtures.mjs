@@ -602,10 +602,18 @@ console.log('pass 2: domains, and what extraction is handed');
   is(svg.selected.units === 0 && svg.selection.unknown.length === 0, 'plan: a known domain the file lacks selects nothing and stays known', JSON.stringify(svg.selection));
 
   // Extraction hands back the section a unit sits in, not only its offset.
+
   const cells = extractUnits(petition, { spec: 'html.element.table', taxonomy, text: petition.text });
   const td = cells.units.find((u) => u.name === 'td');
   is(td?.context?.[0]?.name === 'tr' && td?.context?.[1]?.name === 'table', 'extract: a cell arrives under its row and its table', JSON.stringify(td?.context));
   is(td?.context?.[0]?.kind === 'html.element.table', 'extract: the containing row is classified in the table domain', String(td?.context?.[0]?.kind));
+
+  // The budget caps the text, not the selection: the plan still lists every picked unit,
+  // and the answer says where it stopped instead of handing back units that look empty.
+  const tight = extractUnits(petition, { spec: 'form', taxonomy, text: petition.text, maxChars: 12 });
+  is(tight.chars <= 12 && tight.truncated, 'extract: a 12-char budget stops the text and says so', `${tight.chars} chars, truncated ${tight.truncated}`);
+  is(tight.plan.units.length === form.units.length, 'extract: the budget does not shrink the selection', `${tight.plan.units.length} vs ${form.units.length}`);
+  is(tight.maxChars === 12, 'extract: the answer reports the budget it was given', String(tight.maxChars));
 
   // The same seam on a document: a paragraph is handed the heading that names it.
   const dates = await bytesOf('# Notice\n\n## Dates\n\nFiled 2026-11-02.\n', 'dates.md');

@@ -739,7 +739,12 @@ function paintSelection() {
   const shapeCap = 12;
   const request = (s.request ??= { question: '', maxChars: 200_000 });
   const select = tokens.join(' ');
-  const requestUrl = `/api/extract?name=${encodeURIComponent(s.name || 'upload')}${select ? `&select=${encodeURIComponent(select)}` : ''}&text=1`;
+  // The line is the whole request, not a sketch of it: the fields the table below edits are
+  // the ones the route reads, so pasting it answers with the same question and budget.
+  const requestUrl = () => `/api/extract?name=${encodeURIComponent(s.name || 'upload')}` +
+    `${select ? `&select=${encodeURIComponent(select)}` : ''}` +
+    `${request.question.trim() ? `&question=${encodeURIComponent(request.question.trim())}` : ''}` +
+    `&maxChars=${request.maxChars}&text=1`;
   const shapes = plan.units.slice(0, shapeCap).map((unit) => `<tr>
       <td class="n">#${num(unit.index)}</td>
       <td class="kind">${esc(unit.name ?? unit.kind ?? '—')}</td>
@@ -767,15 +772,15 @@ function paintSelection() {
     <div id="rebuildOut" class="callout note" hidden></div>
     <table><tr><th></th><th>kind</th><th>group</th><th>picked</th><th>bytes</th><th></th></tr>${kindRows}</table>
     <details open><summary>request — what a caller would send — ${num(plan.selected.units)} unit(s)</summary>
-      <pre class="plan">POST ${esc(requestUrl)}
+      <pre class="plan">POST <span id="reqUrl">${esc(requestUrl())}</span>
 ⟨the bytes the survey read — ${num(s.report.bytes ?? 0)} B⟩</pre>
       <table>
         <tr><th>field</th><th>value</th><th>carried</th></tr>
         <tr><td class="kind">select</td><td class="h">${select ? esc(select) : '(everything)'}</td><td class="n">${num(plan.selected.units)} unit(s) · ${num(plan.selected.bytes)} B</td></tr>
-        <tr><td class="kind">question</td><td class="h"><input id="reqQ" type="text" size="40" placeholder="what to ask of these units" value="${esc(request.question)}"></td><td class="n">to the step after</td></tr>
-        <tr><td class="kind">budget</td><td class="h"><input id="reqB" type="number" min="0" step="1000" value="${request.maxChars}"> chars</td><td class="n">${num(plan.selected.bytes)} B picked</td></tr>
+        <tr><td class="kind">question</td><td class="h"><input id="reqQ" type="text" size="40" placeholder="what to ask of these units" value="${esc(request.question)}"></td><td class="n">read by extract, echoed on the answer</td></tr>
+        <tr><td class="kind">budget</td><td class="h"><input id="reqB" type="number" min="0" step="1000" value="${request.maxChars}"> chars</td><td class="n">read by extract · text stops here</td></tr>
       </table>
-      <p class="h">the extract route reads <code>name</code>, <code>select</code> and <code>text</code>, and caps its answer at 2,000,000 chars; the question and budget ride along for the step after it — extract does not read them.</p>
+      <p class="h">the extract route reads all of them: <code>name</code>, <code>select</code>, <code>question</code> and <code>maxChars</code>. The question comes back on the answer, and the budget is where the text stops — never above 2,000,000 chars, whatever the field says.</p>
       <table><tr><th>#</th><th>unit</th><th>kind</th><th>span</th><th>under</th></tr>${shapes}</table>
       ${plan.units.length > shapeCap ? `<p class="h">first ${num(shapeCap)} of ${num(plan.units.length)} — the per-unit list below is the rest.</p>` : ''}
       <div class="selbar"><button class="ghost" data-copyreq="1" type="button">copy request</button></div>
@@ -827,8 +832,12 @@ function paintSelection() {
     s.selText = '';
     paintSelection();
   });
+  // Repainting on every keystroke would take the caret out of the field, so the request
+  // line is updated in place: what is typed is what the URL shows.
   box.querySelector('#reqQ')?.addEventListener('input', (event) => {
     request.question = event.target.value;
+    const line = box.querySelector('#reqUrl');
+    if (line) line.textContent = requestUrl();
   });
   box.querySelector('#reqB')?.addEventListener('change', (event) => {
     request.maxChars = Math.max(0, Number(event.target.value) || 0);
@@ -837,7 +846,7 @@ function paintSelection() {
   box.querySelector('[data-copyreq]')?.addEventListener('click', async (event) => {
     await copyText(JSON.stringify({
       method: 'POST',
-      url: requestUrl,
+      url: requestUrl(),
       question: request.question,
       maxChars: request.maxChars,
       select,
@@ -852,10 +861,10 @@ function paintSelection() {
     setTimeout(() => { event.target.textContent = 'copy plan'; }, 1500);
   });
   box.querySelector('[data-run]')?.addEventListener('click', () => {
-    const cut = extractUnits(s.report, { spec: s.sel, taxonomy, maxChars: 200_000 });
+    const cut = extractUnits(s.report, { spec: s.sel, taxonomy, maxChars: request.maxChars });
     s.selText = cut.textAvailable
       ? cut.units.map((unit) => `#${unit.index} ${unit.kind ?? '—'} [${unit.start}..${unit.end}]\n${unit.text}`).join('\n\n') +
-        (cut.truncated ? '\n\n… truncated at 200,000 characters' : '')
+        (cut.truncated ? `\n\n… truncated at ${num(request.maxChars)} characters` : '')
       : 'this format keeps its text out of the report; use /api/extract to read it';
     paintSelection();
   });
