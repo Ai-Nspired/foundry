@@ -514,13 +514,32 @@ function render() {
       }</table></div>`);
   }
 
-  if (r.tree?.summary?.length) {
+  if (r.tree?.nodes?.length || r.tree?.summary?.length) {
     const t = r.tree;
-    parts.push(`<div class="sect"><h3>tree — pass 2 <em>— ${esc(t.unit)} unit · depth ${t.maxDepth} · ${num(t.edges)} edge(s) · ${t.roots} root(s)</em></h3>
+    const records = new Map((r.records ?? []).map((rec) => [rec.index, rec]));
+    // The walk, not the count. One row per node in the order pass 2 built it, pushed
+    // right by its depth, so the containment is the thing on the page. The tree says
+    // who holds whom; the record at the same index says what each one is.
+    const walkCap = 240;
+    const walk = (t.nodes ?? []).slice(0, walkCap).map((node) => {
+      const rec = records.get(node.index) ?? {};
+      const label = rec.name ? esc(rec.name) : rec.kind ? `<em>${esc(rec.kind)}</em>` : '—';
+      return `<tr>
+        <td class="n">${num(node.index)}</td>
+        <td class="kind" style="padding-left:${6 + (node.depth ?? 0) * 14}px">${node.depth ? '<span class="h">└ </span>' : ''}${label}</td>
+        <td class="n">${esc(rec.group ?? '—')}</td>
+        <td class="n">${num(node.children)}</td>
+        <td class="n">${num(rec.start)}–${num(rec.end)}</td>
+        <td class="h">${esc(String(rec.head ?? '').slice(0, 56))}</td>
+      </tr>`;
+    }).join('');
+    parts.push(`<div class="sect"><h3>walk — pass 2 <em>— ${num((t.nodes ?? []).length)} node(s) · depth ${num(t.maxDepth)} · ${num(t.edges)} edge(s) · ${num(t.roots)} root(s) · containment only</em></h3>
+      <table><tr><th>#</th><th>node</th><th>group</th><th>kids</th><th>span</th><th>begins</th></tr>${walk}</table>
+      ${(t.nodes ?? []).length > walkCap ? `<p class="h">first ${num(walkCap)} of ${num(t.nodes.length)} node(s) — the runs below collapse the rest.</p>` : ''}
+      ${t.summary?.length ? `<details><summary>runs — the same walk, collapsed</summary>
       <table><tr><th>depth</th><th>kind</th><th>runs</th><th>count</th></tr>${
         t.summary.slice(0, 40).map((g) => `<tr><td class="n">${g.depth}</td><td class="kind">${esc(g.kind ?? 'unclaimed')}</td><td class="n">${g.from === g.to ? g.from : `${g.from}–${g.to}`}</td><td class="n">${num(g.count)}</td></tr>`).join('')
-      }</table>
-      ${t.summaryTruncated ? `<p class="h">summary truncated at ${num(t.summary.length)} runs.</p>` : ''}
+      }</table>${t.summaryTruncated ? `<p class="h">summary truncated at ${num(t.summary.length)} runs.</p>` : ''}</details>` : ''}
     </div>`);
   }
 
@@ -695,6 +714,28 @@ function paintSelection() {
 
   const tokens = [...plan.selection.include, ...plan.selection.exclude.map((token) => `-${token}`)];
 
+  // The shape of the request, not just its size. Every picked unit with what a caller
+  // would be handed: what it is, where it sits, and the units that hold it, nearest
+  // first — the same chain extraction carries, so a request can be shaped by eye.
+  const planByIndex = new Map(plan.units.map((unit) => [unit.index, unit]));
+  const chainOf = (unit) => {
+    const chain = [];
+    let node = planByIndex.get(unit.parent);
+    while (node && chain.length < 4) {
+      chain.push(node.name ?? node.kind ?? `#${node.index}`);
+      node = planByIndex.get(node.parent);
+    }
+    return chain;
+  };
+  const shapeCap = 12;
+  const shapes = plan.units.slice(0, shapeCap).map((unit) => `<tr>
+      <td class="n">#${num(unit.index)}</td>
+      <td class="kind">${esc(unit.name ?? unit.kind ?? '—')}</td>
+      <td class="n">${esc(unit.kind ?? '—')}</td>
+      <td class="n">${num(unit.start)}–${num(unit.end)}</td>
+      <td class="h">${esc(chainOf(unit).join(' › ') || '—')}</td>
+    </tr>`).join('');
+
   box.innerHTML = `
     <h3>extract — what survives <em>— check what the next step should read</em></h3>
     <div class="callout note">
@@ -713,6 +754,10 @@ function paintSelection() {
     <div class="selbar"><span>groups:</span>${groupBar}</div>
     <div id="rebuildOut" class="callout note" hidden></div>
     <table><tr><th></th><th>kind</th><th>group</th><th>picked</th><th>bytes</th><th></th></tr>${kindRows}</table>
+    <details ${plan.units.length && plan.units.length <= shapeCap ? 'open' : ''}><summary>shapes — what a request would carry — ${num(plan.units.length)} unit(s)</summary>
+      <table><tr><th>#</th><th>unit</th><th>kind</th><th>span</th><th>under</th></tr>${shapes}</table>
+      ${plan.units.length > shapeCap ? `<p class="h">first ${num(shapeCap)} of ${num(plan.units.length)} — the per-unit list below is the rest.</p>` : ''}
+    </details>
     <details id="selRecords" ${s.selOpen ? 'open' : ''}><summary>per-unit checkboxes — ${num((r.records ?? []).length)} listed</summary>
       <div class="picks"><table><tr><th></th><th>#</th><th>kind</th><th>start</th><th>len</th><th>begins</th></tr>${unitRows}</table></div>
     </details>
