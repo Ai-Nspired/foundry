@@ -257,6 +257,13 @@ console.log('bundle');
 
     const mixed = spawnSync(process.execPath, [CLI, missingFile, join(FIXTURES, 'bom.csv')], { encoding: 'utf8' });
     is(mixed.status === 1 && /round-trip PASS/.test(mixed.stdout ?? ''), 'cli: the other named file is still surveyed');
+    // One verdict per run: the passing file is still reported, but the summary may not
+    // claim a pass for a run that also failed to read a file it was handed.
+    is(
+      !/gate PASS/.test(mixed.stderr ?? '') && /^survey FAILED: .*does-not-exist\.txt/m.test(mixed.stderr ?? ''),
+      'cli: a partly unreadable run prints the failure, not a pass above it',
+      (mixed.stderr ?? '').replace(/\n/g, ' | '),
+    );
 
     // The hash identifies the tree's content, not the moment of the run.
     is(parsed.generatedAt === undefined, 'bundle: the timestamp lives in the manifest, not the hashed body');

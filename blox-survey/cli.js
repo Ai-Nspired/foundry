@@ -309,9 +309,11 @@ function exitWithGate({ files, failed = [] }) {
 
   if (broken.length) {
     console.error(`gate FAILED: ${broken.join(', ')} did not round-trip`);
-  } else if (files.length) {
-    // Saying "PASS: 0 file(s)" when every named file was unreadable would be a false
-    // comfort; the failure line is the whole story then.
+  } else if (files.length && !failed.length) {
+    // A verdict line speaks for every file named. "PASS: 1 file(s)" printed above a survey
+    // FAILED line is two verdicts in one run, and the reader keeps whichever they read
+    // last. Nothing to say when no file was read (0 files) or when one of them was not
+    // (failed): the failure line is the whole story then.
     console.error(`gate PASS: ${files.length} file(s) round-tripped`);
   }
 
