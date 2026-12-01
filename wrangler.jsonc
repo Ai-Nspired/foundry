@@ -13,6 +13,9 @@
   // The address this Worker answers on. Declared here rather than clicked into the
   // dashboard, so any deploy from this repository keeps it and cannot silently drop it.
   "routes": [{ "pattern": "diff.nspired.cc", "custom_domain": true }],
+  // Declaring a route switches the workers.dev hostname off unless this is set; it
+  // stayed on before, so it stays on now.
+  "workers_dev": true,
   // Inbox for files that should not wait inside a request, and the queue that carries
   // the work. The bucket also holds the answers, as <key>.survey.json beside the input.
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "r2-explorer-bucket" }],
