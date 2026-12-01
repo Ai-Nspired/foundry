@@ -312,7 +312,7 @@ async function ingest(files) {
 // touch a binary, and the bytes never leave the tab.
 async function addBinary(name, buffer, kind, runner) {
   // The bytes stay here: OCR renders the pages again, and they never leave the tab.
-  const entry = { name, text: '', report: null, pending: true, kind, buffer, sel: { include: [], exclude: [] }, selOpen: false, selText: '' };
+  const entry = { name, text: '', report: null, pending: true, kind, buffer, sel: { include: [], exclude: [] }, selOpen: false, selText: '', request: { question: '', maxChars: 200_000 } };
   specimens.unshift(entry);
   selected = 0;
   renderList();
@@ -336,7 +336,7 @@ async function addBinary(name, buffer, kind, runner) {
 }
 
 async function add(name, text) {
-  const entry = { name, text, report: null, pending: true, kind: 'text', sel: { include: [], exclude: [] }, selOpen: false, selText: '' };
+  const entry = { name, text, report: null, pending: true, kind: 'text', sel: { include: [], exclude: [] }, selOpen: false, selText: '', request: { question: '', maxChars: 200_000 } };
   specimens.unshift(entry);
   selected = 0;
   renderList();
@@ -520,8 +520,13 @@ function render() {
     // The walk, not the count. One row per node in the order pass 2 built it, pushed
     // right by its depth, so the containment is the thing on the page. The tree says
     // who holds whom; the record at the same index says what each one is.
+    // A closing tag is the same element seen from behind, so it gets no row of its own:
+    // the count is reported instead, and the walk reads as containment.
+    const isClose = (node) => String(records.get(node.index)?.kind ?? '').endsWith('.close');
+    const kept = (t.nodes ?? []).filter((node) => !isClose(node));
+    const folded = (t.nodes ?? []).length - kept.length;
     const walkCap = 240;
-    const walk = (t.nodes ?? []).slice(0, walkCap).map((node) => {
+    const walk = kept.slice(0, walkCap).map((node) => {
       const rec = records.get(node.index) ?? {};
       const label = rec.name ? esc(rec.name) : rec.kind ? `<em>${esc(rec.kind)}</em>` : '—';
       return `<tr>
@@ -533,9 +538,9 @@ function render() {
         <td class="h">${esc(String(rec.head ?? '').slice(0, 56))}</td>
       </tr>`;
     }).join('');
-    parts.push(`<div class="sect"><h3>walk — pass 2 <em>— ${num((t.nodes ?? []).length)} node(s) · depth ${num(t.maxDepth)} · ${num(t.edges)} edge(s) · ${num(t.roots)} root(s) · containment only</em></h3>
+    parts.push(`<div class="sect"><h3>walk — pass 2 <em>— ${num(kept.length)} node(s)${folded ? ` · ${num(folded)} closing row(s) folded` : ''} · depth ${num(t.maxDepth)} · ${num(t.edges)} edge(s) · ${num(t.roots)} root(s) · containment only</em></h3>
       <table><tr><th>#</th><th>node</th><th>group</th><th>kids</th><th>span</th><th>begins</th></tr>${walk}</table>
-      ${(t.nodes ?? []).length > walkCap ? `<p class="h">first ${num(walkCap)} of ${num(t.nodes.length)} node(s) — the runs below collapse the rest.</p>` : ''}
+      ${kept.length > walkCap ? `<p class="h">first ${num(walkCap)} of ${num(kept.length)} node(s) — the runs below collapse the rest.</p>` : ''}
       ${t.summary?.length ? `<details><summary>runs — the same walk, collapsed</summary>
       <table><tr><th>depth</th><th>kind</th><th>runs</th><th>count</th></tr>${
         t.summary.slice(0, 40).map((g) => `<tr><td class="n">${g.depth}</td><td class="kind">${esc(g.kind ?? 'unclaimed')}</td><td class="n">${g.from === g.to ? g.from : `${g.from}–${g.to}`}</td><td class="n">${num(g.count)}</td></tr>`).join('')
@@ -717,17 +722,24 @@ function paintSelection() {
   // The shape of the request, not just its size. Every picked unit with what a caller
   // would be handed: what it is, where it sits, and the units that hold it, nearest
   // first — the same chain extraction carries, so a request can be shaped by eye.
-  const planByIndex = new Map(plan.units.map((unit) => [unit.index, unit]));
+  // Walk the whole tree, not just the picked units: a lone `form` still sits inside a
+  // section inside a body, and that is the chain extraction hands back as context.
+  const nodeAt = new Map((r.tree?.nodes ?? []).map((node) => [node.index, node]));
+  const recAt = new Map((r.records ?? []).map((rec) => [rec.index, rec]));
   const chainOf = (unit) => {
     const chain = [];
-    let node = planByIndex.get(unit.parent);
+    let node = nodeAt.get(unit.parent);
     while (node && chain.length < 4) {
-      chain.push(node.name ?? node.kind ?? `#${node.index}`);
-      node = planByIndex.get(node.parent);
+      const rec = recAt.get(node.index) ?? {};
+      chain.push(rec.name ?? rec.kind ?? `#${node.index}`);
+      node = nodeAt.get(node.parent);
     }
     return chain;
   };
   const shapeCap = 12;
+  const request = (s.request ??= { question: '', maxChars: 200_000 });
+  const select = tokens.join(' ');
+  const requestUrl = `/api/extract?name=${encodeURIComponent(s.name || 'upload')}${select ? `&select=${encodeURIComponent(select)}` : ''}&text=1`;
   const shapes = plan.units.slice(0, shapeCap).map((unit) => `<tr>
       <td class="n">#${num(unit.index)}</td>
       <td class="kind">${esc(unit.name ?? unit.kind ?? '—')}</td>
@@ -754,9 +766,19 @@ function paintSelection() {
     <div class="selbar"><span>groups:</span>${groupBar}</div>
     <div id="rebuildOut" class="callout note" hidden></div>
     <table><tr><th></th><th>kind</th><th>group</th><th>picked</th><th>bytes</th><th></th></tr>${kindRows}</table>
-    <details ${plan.units.length && plan.units.length <= shapeCap ? 'open' : ''}><summary>shapes — what a request would carry — ${num(plan.units.length)} unit(s)</summary>
+    <details open><summary>request — what a caller would send — ${num(plan.selected.units)} unit(s)</summary>
+      <pre class="plan">POST ${esc(requestUrl)}
+⟨the bytes the survey read — ${num(s.report.bytes ?? 0)} B⟩</pre>
+      <table>
+        <tr><th>field</th><th>value</th><th>carried</th></tr>
+        <tr><td class="kind">select</td><td class="h">${select ? esc(select) : '(everything)'}</td><td class="n">${num(plan.selected.units)} unit(s) · ${num(plan.selected.bytes)} B</td></tr>
+        <tr><td class="kind">question</td><td class="h"><input id="reqQ" type="text" size="40" placeholder="what to ask of these units" value="${esc(request.question)}"></td><td class="n">to the step after</td></tr>
+        <tr><td class="kind">budget</td><td class="h"><input id="reqB" type="number" min="0" step="1000" value="${request.maxChars}"> chars</td><td class="n">${num(plan.selected.bytes)} B picked</td></tr>
+      </table>
+      <p class="h">the extract route reads <code>name</code>, <code>select</code> and <code>text</code>, and caps its answer at 2,000,000 chars; the question and budget ride along for the step after it — extract does not read them.</p>
       <table><tr><th>#</th><th>unit</th><th>kind</th><th>span</th><th>under</th></tr>${shapes}</table>
       ${plan.units.length > shapeCap ? `<p class="h">first ${num(shapeCap)} of ${num(plan.units.length)} — the per-unit list below is the rest.</p>` : ''}
+      <div class="selbar"><button class="ghost" data-copyreq="1" type="button">copy request</button></div>
     </details>
     <details id="selRecords" ${s.selOpen ? 'open' : ''}><summary>per-unit checkboxes — ${num((r.records ?? []).length)} listed</summary>
       <div class="picks"><table><tr><th></th><th>#</th><th>kind</th><th>start</th><th>len</th><th>begins</th></tr>${unitRows}</table></div>
@@ -804,6 +826,25 @@ function paintSelection() {
     s.sel = { include: ['none'], exclude: [] };
     s.selText = '';
     paintSelection();
+  });
+  box.querySelector('#reqQ')?.addEventListener('input', (event) => {
+    request.question = event.target.value;
+  });
+  box.querySelector('#reqB')?.addEventListener('change', (event) => {
+    request.maxChars = Math.max(0, Number(event.target.value) || 0);
+    paintSelection();
+  });
+  box.querySelector('[data-copyreq]')?.addEventListener('click', async (event) => {
+    await copyText(JSON.stringify({
+      method: 'POST',
+      url: requestUrl,
+      question: request.question,
+      maxChars: request.maxChars,
+      select,
+      units: plan.units.map((unit) => ({ index: unit.index, kind: unit.kind ?? null, name: unit.name ?? null, start: unit.start, end: unit.end, under: chainOf(unit) })),
+    }, null, 2));
+    event.target.textContent = 'request copied';
+    setTimeout(() => { event.target.textContent = 'copy request'; }, 1500);
   });
   box.querySelector('[data-copy]')?.addEventListener('click', async (event) => {
     await copyText(JSON.stringify(lastPlan, null, 2));
