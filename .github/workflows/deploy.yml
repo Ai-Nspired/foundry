@@ -40,6 +40,11 @@ jobs:
       - name: fixture corpus
         run: node blox-survey/scripts/check-fixtures.mjs
 
+      # The hosting build runs this exact command. Running it in the gate makes a broken
+      # build fail the pull request instead of the deploy that publishes the site.
+      - name: build the published site
+        run: npm run build
+
       - name: keep the report as a build artifact
         if: always()
         run: node blox-survey/cli.js --json index.html code-blox.html code-blox-js.html > survey-report.json || true

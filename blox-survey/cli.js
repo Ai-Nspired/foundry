@@ -87,7 +87,7 @@ if (files.some(isDirectory)) {
   if (asJson) process.stdout.write(`${JSON.stringify(result.manifest, null, 2)}\n`);
   else printBundle(result);
 
-  exitBundle(result);
+  exitWithGate({ files: result.manifest.files, failed: result.manifest.failed });
 }
 
 // File mode writes nothing, so the flag is refused rather than accepted and ignored.
@@ -135,9 +135,17 @@ for (const file of files) {
   reports.push(report);
 }
 
+// The same three failures are visible in both modes — file mode works from reports,
+// bundle mode from manifest entries — so both are reduced to one shape here.
+const reportedFiles = reports.map((r) => ({
+  path: r.path,
+  roundTrip: Boolean(r.selftest?.pass),
+  rebuild: r.rebuild,
+}));
+
 if (asJson) {
   process.stdout.write(JSON.stringify({ version: VERSION, reports }, null, 2) + '\n');
-  process.exit(gate(reports, unreadable));
+  process.exit(gateCode({ files: reportedFiles, failed: unreadable }));
 }
 
 const bar = (pct) => {
@@ -278,37 +286,44 @@ for (const r of reports) {
 }
 
 if (reports.length) console.log('');
-exitAfterGate(reports, unreadable);
+exitWithGate({ files: reportedFiles, failed: unreadable });
 
 // The gate is narrow on purpose: it fails only when the extractor's own ranges stop
-// round-tripping, or a file named on the command line could not be read. Findings in the
-// surveyed files (a truncated tag, a script that will not parse) are reported but do not
-// block a static deploy.
-function gate(reports, unreadable = []) {
-  return reports.every((r) => r.selftest?.pass) && !unreadable.length ? 0 : 1;
+// round-tripping, when a rebuildable file does not come back byte for byte, or when a
+// named path could not be read. Findings in the surveyed files (a truncated tag, a script
+// that will not parse) are reported but do not block a static deploy.
+//
+// One implementation for both modes: a report and a manifest entry describe the same three
+// failures, so they are counted, worded and turned into an exit code in one place.
+function gateCode({ files, failed = [] }) {
+  const broken = files.some((file) => !file.roundTrip);
+  const mismatched = files.some((file) => file.rebuild?.supported && !file.rebuild.exact);
+  return broken || mismatched || failed.length ? 1 : 0;
 }
 
-function exitAfterGate(reports, unreadable = []) {
-  const broken = reports.filter((r) => !r.selftest?.pass);
-  const notExact = reports.filter((r) => r.rebuild?.supported && !r.rebuild.exact);
-
-  if (unreadable.length) {
-    console.error(`survey FAILED: ${unreadable.map((f) => `${f.path} — ${f.error}`).join(', ')}`);
-  }
+function exitWithGate({ files, failed = [] }) {
+  const broken = files.filter((file) => !file.roundTrip).map((file) => file.path);
+  const mismatched = files
+    .filter((file) => file.rebuild?.supported && !file.rebuild.exact)
+    .map((file) => file.path);
 
   if (broken.length) {
-    console.error(`gate FAILED: ${broken.map((r) => r.path).join(', ')} did not round-trip`);
-  } else if (reports.length) {
+    console.error(`gate FAILED: ${broken.join(', ')} did not round-trip`);
+  } else if (files.length) {
     // Saying "PASS: 0 file(s)" when every named file was unreadable would be a false
-    // comfort; the failure line above is the whole story then.
-    console.error(`gate PASS: ${reports.length} file(s) round-tripped`);
+    // comfort; the failure line is the whole story then.
+    console.error(`gate PASS: ${files.length} file(s) round-tripped`);
   }
 
-  if (notExact.length) {
-    console.error(`rebuild FAILED: ${notExact.map((r) => r.path).join(', ')} did not come back byte for byte`);
+  if (mismatched.length) {
+    console.error(`rebuild FAILED: ${mismatched.join(', ')} did not come back byte for byte`);
   }
 
-  process.exit(broken.length || notExact.length || unreadable.length ? 1 : 0);
+  if (failed.length) {
+    console.error(`survey FAILED: ${failed.map((f) => `${f.path} — ${f.error}`).join(', ')}`);
+  }
+
+  process.exit(gateCode({ files, failed }));
 }
 
 function printBundle({ manifest, bundlePath, manifestPath, bundleSha }) {
@@ -336,27 +351,4 @@ function printBundle({ manifest, bundlePath, manifestPath, bundleSha }) {
     const rest = manifest.skipped.length - shown.length;
     console.log(`  skipped ${shown.join(', ')}${rest > 0 ? ` … ${rest} more` : ''}`);
   }
-}
-
-function exitBundle({ manifest }) {
-  const broken = manifest.files.filter((f) => !f.roundTrip).map((f) => f.path);
-  const mismatched = manifest.files.filter((f) => f.rebuild?.supported && !f.rebuild.exact).map((f) => f.path);
-  const failed = manifest.failed.map((f) => f.path);
-
-  if (broken.length) {
-    console.error(`gate FAILED: ${broken.join(', ')} did not round-trip`);
-  } else if (manifest.totals.files) {
-    // An empty tree is not a pass worth announcing.
-    console.error(`gate PASS: ${manifest.totals.files} file(s) round-tripped`);
-  }
-
-  if (mismatched.length) {
-    console.error(`rebuild FAILED: ${mismatched.join(', ')} did not come back byte for byte`);
-  }
-
-  if (failed.length) {
-    console.error(`survey FAILED: ${failed.join(', ')} could not be read`);
-  }
-
-  process.exit(broken.length || mismatched.length || failed.length ? 1 : 0);
 }
