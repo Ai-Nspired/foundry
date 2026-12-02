@@ -626,5 +626,146 @@ console.log('pass 2: domains, and what extraction is handed');
   is(odd.anonymousCount >= 1, 'odd.html: the unnamed tag is reported as a taxonomy gap', String(odd.anonymousCount));
 }
 
+// ---- authorities: the ledger, and the decider -------------------------------------
+console.log('authorities');
+{
+  const { answerFor } = await import('../src/authorities.js');
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const calls = [];
+  const fakeTruth = (handler) => ({
+    fetch: async (request) => {
+      calls.push({ kind: 'truth', url: request.url, body: await request.clone().json().catch(() => null), key: request.headers.get('x-admin-key') });
+      return handler(request);
+    },
+  });
+  const fakeAra = (handler) => ({
+    fetch: async (request) => {
+      calls.push({ kind: 'ara', url: request.url, body: await request.clone().json().catch(() => null) });
+      return handler(request);
+    },
+  });
+  const master = {
+    status: 'ok', layer: 'master', id: 'case-number', source: 'master_truth', verified: true, provisional: false,
+    eitl: { verifier: 'justice', last_editor: 'justice' }, meta: { confidence: 0.9, citations: ['filing:9'] },
+    answer: 'Case 4471.',
+  };
+
+  // A ledger hit is the ledger's record, whole: layer, verifier and citations survive the trip.
+  calls.length = 0;
+  const held = await answerFor({ TRUTH: fakeTruth(() => reply(master)) }, 'what is the case number?', { material: 'Case number 4471' });
+  is(held.via === 'truth' && held.layer === 'master', 'authorities: a ledger hit comes back as the ledger answered it', JSON.stringify(held).slice(0, 160));
+  is(held.verified === true && held.eitl?.verifier === 'justice', 'authorities: the hit keeps its verifier', JSON.stringify(held.eitl));
+  is(held.answer === 'Case 4471.' && held.meta?.citations?.[0] === 'filing:9', 'authorities: the words and their citation arrive together');
+  is(!calls.some((call) => call.kind === 'ara'), 'authorities: a hit never wakes ARA');
+
+  // A miss hands the question and the extracted words to ARA, and the nomination is written
+  // with provenance and qc_passed false — never as something already held true.
+  calls.length = 0;
+  const miss = { status: 'miss', layer: 'none', id: 'what-is-the-case-number', source: 'none', verified: false, provisional: false, meta: { reason: 'no_match' }, answer: null };
+  const decided = await answerFor({
+    TRUTH: fakeTruth((request) => request.url.endsWith('/resolve')
+      ? reply(miss)
+      : reply({ status: 'ok', layer: 'curated', id: 'what-is-the-case-number', source: 'admin_curated', verified: false, provisional: true, eitl: null, meta: {}, answer: 'move: diagnose' })),
+    ARA: fakeAra(() => reply({ id: 'd-1', move: 'diagnose', domain: 'case', target: null, cost: 0, notes: 'read the filing' })),
+    TRUTH_KEY: 'test-key',
+  }, 'what is the case number?', { material: 'Case number 4471', evidence: { source: 'survey', name: 'filing.txt', planSha: 'abc123', inputHash: 'h1' } });
+  is(decided.via === 'ara' && decided.decided?.move === 'diagnose', 'authorities: a miss is decided by ARA', JSON.stringify(decided.decided));
+  is(decided.layer === 'curated' && decided.provisional === true && decided.verified === false, 'authorities: the layer is the one the ledger granted, not one invented here', JSON.stringify([decided.layer, decided.provisional, decided.verified]));
+  const ask = calls.find((call) => call.kind === 'ara');
+  is(ask.body.text.includes('what is the case number?') && ask.body.text.includes('Case number 4471'), 'authorities: she reads the question and the extracted words', String(ask?.body?.text).slice(0, 80));
+  const write = calls.find((call) => call.kind === 'truth' && call.url.includes('/provisional/update'));
+  is(write?.key === 'test-key', 'authorities: the nomination carries the ledger key');
+  is(write?.body?.meta?.qc_passed === false, 'authorities: a nomination is not signed as checked', JSON.stringify(write?.body?.meta?.qc_passed));
+  is(write?.body?.meta?.citations?.[0] === 'survey:filing.txt@abc123#h1', 'authorities: the entry cites the specimen it came from', String(write?.body?.meta?.citations?.[0]));
+
+  // Without the key the survey is read-only: ARA still decides, nothing is written, and the
+  // answer says it is held nowhere instead of borrowing the ledger's name.
+  calls.length = 0;
+  const readOnly = await answerFor({
+    TRUTH: fakeTruth(() => reply(miss)),
+    ARA: fakeAra(() => reply({ id: 'd-2', move: 'answer', domain: 'case', cost: 0 })),
+  }, 'what is the case number?', { material: 'Case number 4471' });
+  is(readOnly.via === 'ara' && readOnly.ledger.recorded === false && readOnly.ledger.reason === 'truth_key_unset', 'authorities: without the key nothing is written', JSON.stringify(readOnly.ledger));
+  is(readOnly.layer === 'none' && !calls.some((call) => call.url.includes('/provisional/update')), 'authorities: an unwritten answer claims no layer');
+
+  // Memoria: standing memory rides beside the specimen; candidates and inferences do not.
+  calls.length = 0;
+  const records = {
+    'pref:a1': JSON.stringify({ id: 'a1', text: 'Case number format is four digits.', kind: 'stated', status: 'active', at: '2026-11-01T00:00:00Z' }),
+    'pref:a2': JSON.stringify({ id: 'a2', text: 'A candidate note about case numbers.', kind: 'stated', status: 'candidate' }),
+    'pref:a3': JSON.stringify({ id: 'a3', text: 'Case numbers start at 4000, inferred.', kind: 'inferred', status: 'active' }),
+    'pref:a4': JSON.stringify({ id: 'a4', text: 'The accent colour is blue.', kind: 'stated', status: 'active' }),
+  };
+  const memoria = {
+    list: async () => ({ keys: Object.keys(records).map((name) => ({ name })) }),
+    get: async (key) => records[key] ?? null,
+  };
+  const withMemory = await answerFor({
+    TRUTH: fakeTruth(() => reply(miss)),
+    ARA: fakeAra(() => reply({ id: 'd-4', move: 'answer', domain: 'case', cost: 0 })),
+    MEMORIA: memoria,
+  }, 'what is the case number?', { material: 'Case number 4471' });
+  is(withMemory.memoria?.used?.length === 1 && /four digits/.test(withMemory.memoria.used[0].text), 'memoria: only the standing, relevant memory is used', JSON.stringify(withMemory.memoria));
+  is(withMemory.memoria?.listed === 4, 'memoria: every record is read before filtering', String(withMemory.memoria?.listed));
+  const memoryAsk = calls.filter((call) => call.kind === 'ara').pop();
+  is(/what is held in memory/.test(memoryAsk.body.text) && /four digits/.test(memoryAsk.body.text), 'memoria: standing memory is handed to ARA, labelled as memory');
+  is(!/candidate note/.test(memoryAsk.body.text) && !/start at 4000/.test(memoryAsk.body.text), 'memoria: a candidate and an inference are never quoted');
+
+  // A ledger that is still generating is pending, not unreachable — and pending nominates
+  // nothing, because there is no verdict to act on yet.
+  calls.length = 0;
+  const pending = await answerFor({
+    TRUTH: fakeTruth(() => { const timeout = new Error('timed out'); timeout.name = 'TimeoutError'; throw timeout; }),
+    ARA: fakeAra(() => reply({ id: 'd-8', move: 'answer', domain: 'case', cost: 0 })),
+  }, 'what is the case number?', { material: 'Case number 4471' });
+  is(pending.truth?.status === 'pending' && pending.truth?.reason === 'truth_generating', 'authorities: a generating ledger is pending, not unreachable', JSON.stringify(pending.truth));
+  is(pending.truth?.retry?.path === '/api/truth/resolve' && pending.truth?.retry?.input === 'what is the case number?', 'authorities: pending says where to read again', JSON.stringify(pending.truth?.retry));
+  is(pending.ledger?.recorded === false, 'authorities: pending licenses no nomination');
+
+  // One table per authority: the decision and the memory are separate rows.
+  const sql = [];
+  const ledger = { prepare: (statement) => ({ bind: (...args) => ({ run: async () => { sql.push({ statement, args }); return { success: true }; } }) }) };
+  const both = await answerFor({
+    TRUTH: fakeTruth(() => reply(miss)),
+    ARA: fakeAra(() => reply({ id: 'd-9', move: 'answer', domain: 'case', cost: 0 })),
+    LEDGER: ledger,
+  }, 'what is the case number?', { material: 'Case number 4471', evidence: { source: 'survey', name: 'filing.txt', planSha: 'abc123', inputHash: 'h1' } });
+  const decisionInsert = sql.find((call) => /INSERT INTO ara_decisions/.test(call.statement));
+  const memoryInsert = sql.find((call) => /INSERT INTO pulse_memories/.test(call.statement));
+  is(!!decisionInsert && decisionInsert.args.includes('what is the case number?'), 'd1: the decision lands in ara_decisions', JSON.stringify(decisionInsert && decisionInsert.args.slice(0, 3)));
+  is(!!memoryInsert && memoryInsert.args.includes('filing.txt'), 'd1: the memory lands in pulse_memories with its specimen', JSON.stringify(memoryInsert && memoryInsert.args.slice(0, 8)));
+  is(both.decision_row?.wrote === true && both.memoria?.d1?.wrote === true, 'd1: both rows report that they landed', JSON.stringify([both.decision_row, both.memoria?.d1]));
+
+  // A repeat of the same question updates one row: the key is the question and specimen,
+  // and ARA's own id rides in decision_id rather than being the key.
+  const decisionRows = [];
+  const countingLedger = { prepare: (statement) => ({ bind: (...args) => ({ run: async () => { decisionRows.push({ statement, args }); return { success: true, meta: { changes: 1 } }; } }) }) };
+  const askTwice = () => answerFor({
+    TRUTH: fakeTruth(() => reply(miss)),
+    ARA: fakeAra(() => reply({ id: String(Math.floor(Math.random() * 100000)), move: 'answer', domain: 'case', cost: 0 })),
+    LEDGER: countingLedger,
+  }, 'what is the case number?', { material: 'Case number 4471', evidence: { source: 'survey', name: 'filing.txt', planSha: 'abc123' } });
+  await askTwice();
+  await askTwice();
+  const keys = decisionRows.filter((call) => /INSERT INTO ara_decisions/.test(call.statement)).map((call) => call.args[0]);
+  is(keys.length === 2 && keys[0] === keys[1], 'd1: one decision row per question, not per ask', JSON.stringify(keys));
+  is(keys[0] === 'what is the case number?|filing.txt', 'd1: the decision key is the question and the specimen', String(keys[0]));
+
+  // An unreachable ledger licenses no nomination: a timeout must never overwrite a curated
+  // answer with a parser's guess.
+  calls.length = 0;
+  const unreachable = await answerFor({
+    TRUTH: fakeTruth(() => { throw new Error('aborted'); }),
+    ARA: fakeAra(() => reply({ id: 'd-3', move: 'answer', domain: 'case', cost: 0 })),
+    TRUTH_KEY: 'test-key',
+  }, 'what is the case number?', { material: 'Case number 4471' });
+  is(unreachable.via === 'ara' && unreachable.ledger.recorded === false && unreachable.ledger.reason === 'truth_unreachable', 'authorities: a timed-out ledger writes nothing', JSON.stringify(unreachable.ledger));
+  is(!calls.some((call) => call.url.includes('/provisional/update')), 'authorities: no nomination follows an unanswered lookup');
+
+  // Nothing bound is said plainly, never answered from nowhere.
+  const nowhere = await answerFor({}, 'what is the case number?', { material: '' });
+  is(nowhere.via === 'none' && /truth_unbound/.test(nowhere.reason) && /ara_unbound/.test(nowhere.reason), 'authorities: unbound is reported, not answered', nowhere.reason);
+}
+
 console.log(`\n${checks - failures}/${checks} checks passed`);
 process.exit(failures ? 1 : 0);

@@ -26,6 +26,7 @@ import { RateLimiter } from './limiter.js';
 
 export { RateLimiter };
 import grammar from '../src/grammar.json';
+import { answerFor, evidenceOf } from '../src/authorities.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 // A scanned 20-page PDF is easily 15 MiB, and the async door writes it to R2 rather than
@@ -49,7 +50,7 @@ const RATE = { write: 60, read: 240, windowMs: 60_000 };
 // advertised: the two lists used to be written separately and had drifted.
 const ROUTE_DOCS = {
   'POST /api/survey': 'bytes in, report out, parsed in the request',
-  'POST /api/extract': 'bytes in, selected units with their text out; ?question= is read back on the answer, ?maxChars= is where the text stops',
+  'POST /api/extract': 'bytes in, selected units with their text out; ?question= is answered by the truth ledger, with its layer, verifier and citations carried, or decided by ARA with standing Memoria beside the specimen and nominated to the provisional layer; ?maxChars= is where the text stops',
   'GET /api/extract?key=': 'the stored answer instead of the bytes, so OCR text reaches extraction',
   'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; consumer parses via R2 + Queue`,
   'GET /api/result?key=': 'the stored answer for a queued key',
@@ -267,6 +268,30 @@ export default {
         features: {
           reconstruct: reconstructEnabled(env),
           note: 'RECONSTRUCT=0 turns /api/reconstruct off; nothing else changes',
+        },
+        // The two authorities a question is put to, and what each is allowed to do: the
+        // ledger answers with its provenance, ARA decides when it cannot, and the key is
+        // what lets a nomination be written at all.
+        authorities: {
+          truth: {
+            bound: Boolean(env.TRUTH),
+            writes: Boolean(env.TRUTH_KEY),
+            note: 'the ledger of truth and of the authority that signed it; a question is resolved there first',
+          },
+          ara: {
+            bound: Boolean(env.ARA),
+            note: 'decides what a question calls for when the ledger has nothing; never signs a truth',
+          },
+          memoria: {
+            bound: Boolean(env.MEMORIA),
+            writes: Boolean(env.MEMORIA),
+            note: "Pulse's context: standing records are read beside the specimen, and an answered question leaves a candidate memory",
+          },
+          ledger: {
+            bound: Boolean(env.LEDGER),
+            tables: ['ara_decisions', 'pulse_memories'],
+            note: 'one table per authority in D1, so a decision and a memory can be queried instead of inferred',
+          },
         },
         ocr: {
           minPageChars: MIN_PAGE_CHARS,
@@ -645,6 +670,16 @@ export default {
       limit: Math.min(limit || MAX_UNITS, MAX_UNITS),
     });
 
+    // The question is put to the authorities before the answer is written, so the payload
+    // carries what the ledger holds — its layer, verifier and citations — or ARA's
+    // decision, and never a claim neither of them made.
+    const material = extracted.textAvailable && Array.isArray(extracted.units)
+      ? extracted.units.map((unit) => String(unit.text || '')).filter(Boolean).join('\n')
+      : '';
+    const answer = question
+      ? await answerFor(env, question, { material, evidence: evidenceOf({ name, report, extracted, question }) })
+      : null;
+
     const payload = {
       ok: true,
       status: gate.status,
@@ -660,6 +695,7 @@ export default {
       // Read, not ignored: a caller that asked the route a question gets it back beside the
       // units it is asking about.
       ...(question ? { question } : {}),
+      ...(answer ? { answer } : {}),
       selectable: { kinds: Object.keys(report.kinds ?? {}), groups: [...new Set(buildPlan(report, null, { taxonomy }).kinds.map((kind) => kind.group).filter(Boolean))] },
       textAvailable: extracted.textAvailable,
       ...(url.searchParams.get('text') === '0' ? { plan: extracted.plan, units: extracted.plan.units, chars: 0, truncated: false } : extracted),

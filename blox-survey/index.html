@@ -777,10 +777,10 @@ function paintSelection() {
       <table>
         <tr><th>field</th><th>value</th><th>carried</th></tr>
         <tr><td class="kind">select</td><td class="h">${select ? esc(select) : '(everything)'}</td><td class="n">${num(plan.selected.units)} unit(s) · ${num(plan.selected.bytes)} B</td></tr>
-        <tr><td class="kind">question</td><td class="h"><input id="reqQ" type="text" size="40" placeholder="what to ask of these units" value="${esc(request.question)}"></td><td class="n">read by extract, echoed on the answer</td></tr>
+        <tr><td class="kind">question</td><td class="h"><input id="reqQ" type="text" size="40" placeholder="what to ask of these units" value="${esc(request.question)}"></td><td class="n">read by extract · truth answers it, or ARA decides with Memoria beside it</td></tr>
         <tr><td class="kind">budget</td><td class="h"><input id="reqB" type="number" min="0" step="1000" value="${request.maxChars}"> chars</td><td class="n">read by extract · text stops here</td></tr>
       </table>
-      <p class="h">the extract route reads all of them: <code>name</code>, <code>select</code>, <code>question</code> and <code>maxChars</code>. The question comes back on the answer, and the budget is where the text stops — never above 2,000,000 chars, whatever the field says.</p>
+      <p class="h">the extract route reads all of them: <code>name</code>, <code>select</code>, <code>question</code> and <code>maxChars</code>. The question goes to the truth ledger first — the answer carries its layer, verifier and citations — and when the ledger is silent ARA decides and the entry is nominated as provisional; the budget is where the text stops — never above 2,000,000 chars, whatever the field says.</p>
       <table><tr><th>#</th><th>unit</th><th>kind</th><th>span</th><th>under</th></tr>${shapes}</table>
       ${plan.units.length > shapeCap ? `<p class="h">first ${num(shapeCap)} of ${num(plan.units.length)} — the per-unit list below is the rest.</p>` : ''}
       <div class="selbar"><button class="ghost" data-copyreq="1" type="button">copy request</button></div>
