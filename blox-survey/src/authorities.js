@@ -355,6 +355,59 @@ async function recordProvisional(env, question, decision, evidence) {
   }
 }
 
+// ---- the card -------------------------------------------------------------------
+
+// The surface is CODS, and what a surface exchanges is a card: one question, one answer, and
+// the stamp that says who was allowed to say it. TRNV already carries a card — question,
+// answer, options — and CODS composes from `q` and `a`, so the card is written in both
+// spellings rather than making either surface translate. Two short strings repeated is
+// cheaper than a second contract, and neither reader can drop the half it does not use.
+//
+// TRNV's store keeps exactly question, answer and options, so the authority has to be in one
+// of them or a card that travels comes back anonymous. The stamp rides in `options`, the only
+// free field that survives the trip; `authority` is there for the surfaces that can hold it.
+const CARD_STAMP_LIMIT = 6;
+
+export function cardOf(answer) {
+  if (!answer || answer.via === 'none') return null;
+  // A decision is not prose: when the ledger held nothing, the card says what was decided and
+  // carries the layer it actually reached, rather than inventing a sentence the survey has no
+  // pen to write.
+  const text = String(answer.answer || (answer.decided ? decisionLine(answer.decided) : '')).trim();
+  if (!text) return null;
+  const delta = answer.via === 'truth'
+    ? 'held'
+    : answer.ledger && answer.ledger.recorded === true
+      ? 'nominated'
+      : answer.truth && answer.truth.status === 'pending' ? 'generating' : 'unheld';
+  const stamp = [`layer ${answer.layer || 'none'}`, delta, `via ${answer.via}`];
+  if (answer.verified === true) stamp.push('verified');
+  if (answer.provisional === true) stamp.push('provisional');
+  const evidence = answer.evidence || {};
+  if (evidence.name) {
+    stamp.push(`specimen ${evidence.name}${evidence.planSha ? '@' + String(evidence.planSha).slice(0, 16) : ''}`);
+  }
+  return {
+    q: answer.question,
+    a: text,
+    question: answer.question,
+    answer: text,
+    options: stamp.slice(0, CARD_STAMP_LIMIT),
+    authority: {
+      via: answer.via,
+      layer: answer.layer || 'none',
+      delta,
+      source: answer.source || null,
+      id: answer.id || null,
+      verified: answer.verified === true,
+      provisional: answer.provisional === true,
+      specimen: evidence.name || null,
+      planSha: evidence.planSha ?? null,
+      decision: answer.decided || null,
+    },
+  };
+}
+
 export async function answerFor(env, question, { material = '', evidence = null } = {}) {
   const asked = String(question || '').trim();
   if (!asked) return null;
@@ -368,7 +421,7 @@ export async function answerFor(env, question, { material = '', evidence = null 
 
   if (looked.hit) {
     const remembered = await remember(env, { question: asked, answered: looked.answer, via: 'truth', layer: looked.record.layer, evidence });
-    return {
+    const held = {
       via: 'truth',
       question: asked,
       ...looked.record,
@@ -376,6 +429,7 @@ export async function answerFor(env, question, { material = '', evidence = null 
       memoria: { bound: remembered.bound, used: [], ...remembered },
       evidence,
     };
+    return { ...held, card: cardOf(held) };
   }
 
   // The ledger needs no memory to read; only a question it did not answer goes out to her
@@ -415,7 +469,7 @@ export async function answerFor(env, question, { material = '', evidence = null 
     evidence,
   });
 
-  return {
+  const nominated = {
     via: 'ara',
     question: asked,
     // The layer is the ledger's to grant: if it did not accept the entry, this answer is
@@ -431,4 +485,5 @@ export async function answerFor(env, question, { material = '', evidence = null 
     memoria: { ...memoria, ...remembered },
     evidence,
   };
+  return { ...nominated, card: cardOf(nominated) };
 }

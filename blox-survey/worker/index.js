@@ -50,7 +50,7 @@ const RATE = { write: 60, read: 240, windowMs: 60_000 };
 // advertised: the two lists used to be written separately and had drifted.
 const ROUTE_DOCS = {
   'POST /api/survey': 'bytes in, report out, parsed in the request',
-  'POST /api/extract': 'bytes in, selected units with their text out; ?question= is answered by the truth ledger, with its layer, verifier and citations carried, or decided by ARA with standing Memoria beside the specimen and nominated to the provisional layer; ?maxChars= is where the text stops',
+  'POST /api/extract': 'bytes in, selected units with their text out; ?question= is answered by the truth ledger, with its layer, verifier and citations carried, or decided by ARA with standing Memoria beside the specimen and nominated to the provisional layer; ?maxChars= is where the text stops; the answer carries its card — q/a for CODS, question/answer for TRNV — with the authority stamp in options',
   'GET /api/extract?key=': 'the stored answer instead of the bytes, so OCR text reaches extraction',
   'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; consumer parses via R2 + Queue`,
   'GET /api/result?key=': 'the stored answer for a queued key',
@@ -696,6 +696,9 @@ export default {
       // units it is asking about.
       ...(question ? { question } : {}),
       ...(answer ? { answer } : {}),
+      // The card is the surface's unit: CODS composes from it and TRNV publishes it, so it is
+      // handed over beside the answer instead of being assembled again by each caller.
+      ...(answer && answer.card ? { card: answer.card } : {}),
       selectable: { kinds: Object.keys(report.kinds ?? {}), groups: [...new Set(buildPlan(report, null, { taxonomy }).kinds.map((kind) => kind.group).filter(Boolean))] },
       textAvailable: extracted.textAvailable,
       ...(url.searchParams.get('text') === '0' ? { plan: extracted.plan, units: extracted.plan.units, chars: 0, truncated: false } : extracted),

@@ -629,7 +629,7 @@ console.log('pass 2: domains, and what extraction is handed');
 // ---- authorities: the ledger, and the decider -------------------------------------
 console.log('authorities');
 {
-  const { answerFor } = await import('../src/authorities.js');
+  const { answerFor, cardOf } = await import('../src/authorities.js');
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const calls = [];
   const fakeTruth = (handler) => ({
@@ -765,6 +765,22 @@ console.log('authorities');
   // Nothing bound is said plainly, never answered from nowhere.
   const nowhere = await answerFor({}, 'what is the case number?', { material: '' });
   is(nowhere.via === 'none' && /truth_unbound/.test(nowhere.reason) && /ara_unbound/.test(nowhere.reason), 'authorities: unbound is reported, not answered', nowhere.reason);
+
+  // The card is the surface's unit: CODS composes from q/a, TRNV carries question/answer and
+  // keeps nothing else besides options, so the authority has to ride in options or a card that
+  // travels comes back anonymous.
+  const heldCard = cardOf(held);
+  is(heldCard && heldCard.q === 'what is the case number?' && heldCard.a === held.answer, 'card: q/a carry the question and the answer', JSON.stringify([heldCard && heldCard.q, heldCard && heldCard.a]));
+  is(heldCard.question === heldCard.q && heldCard.answer === heldCard.a, 'card: the TRNV spelling is the same card, not a second one');
+  is(heldCard.authority.delta === 'held', 'card: a ledger hit is stamped held', heldCard.authority.delta);
+  const stamped = cardOf({ via: 'truth', question: 'who signed it?', answer: 'Judge Alvarez.', layer: 'curated', verified: true, provisional: false, id: 't-9', evidence: { name: 'notice.txt', planSha: 'b07f107db63731be11' } });
+  is(stamped.options.includes('layer curated') && stamped.options.includes('verified') && stamped.options.includes('specimen notice.txt@b07f107db63731be'), 'card: layer, verification and the specimen ride in options', JSON.stringify(stamped.options));
+  is(stamped.options.length <= 6 && stamped.authority.specimen === 'notice.txt', 'card: the stamp is bounded and the specimen is named', String(stamped.options.length));
+  const nominatedCard = cardOf({ via: 'ara', question: 'who signed it?', decided: { move: 'question', domain: 'case' }, layer: 'none', ledger: { recorded: true, record: {} }, truth: { status: 'miss' }, evidence: { name: 'notice.txt' } });
+  is(nominatedCard.a === 'move: question \u00b7 domain: case' && nominatedCard.authority.delta === 'nominated', 'card: a nomination says what was decided, not prose it cannot write', nominatedCard.a);
+  const generatingCard = cardOf({ via: 'ara', question: 'who signed it?', decided: { move: 'question' }, layer: 'none', ledger: { recorded: false }, truth: { status: 'pending' } });
+  is(generatingCard.authority.delta === 'generating', 'card: a pending ledger is stamped generating', generatingCard.authority.delta);
+  is(cardOf({ via: 'none' }) === null && cardOf(null) === null, 'card: nothing bound makes no card');
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);
