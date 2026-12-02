@@ -403,7 +403,17 @@ export function cardOf(answer) {
       provisional: answer.provisional === true,
       specimen: evidence.name || null,
       planSha: evidence.planSha ?? null,
-      decision: answer.decided || null,
+      // Her notes are a statistics dump of what she has chosen before; a card that travels
+      // carries the decision, not the ledger she read it out of.
+      decision: answer.decided
+        ? {
+          id: answer.decided.id ?? null,
+          move: answer.decided.move || null,
+          domain: answer.decided.domain || null,
+          target: answer.decided.target ?? null,
+          cost: answer.decided.cost ?? null,
+        }
+        : null,
     },
   };
 }
