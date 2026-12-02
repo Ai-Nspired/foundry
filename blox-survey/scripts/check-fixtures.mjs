@@ -829,6 +829,18 @@ console.log('authorities');
     TRNV: fakeTrnv(() => reply({ ok: true, card: { answer: 'x' } })),
   }, 'who signs the order?', { material: 'x' });
   is(!calls.some((call) => call.kind === 'trnv'), 'teach: only a question is taught');
+
+  // The communicator asks him back rather than answering, which is a turn in a conversation and
+  // not an answer: the card he is shown is carried, and nothing is written into the ledger.
+  calls.length = 0;
+  const askedBack = await answerFor({
+    TRUTH: fakeTruth(blurts),
+    ARA: fakeAra(() => reply({ id: 'd-11', move: 'question', domain: 'case', cost: 0 })),
+    TRNV: fakeTrnv(() => reply({ ok: true, card: { question: 'who signs it?', answer: 'What does he want done?', options: ['show what is recorded', 'say more'] }, move: 'answer' })),
+    TRUTH_KEY: 'test-key',
+  }, 'who signs the order?', { material: 'x', evidence: { source: 'survey', name: 'notice.txt', planSha: 'p' } });
+  is(askedBack.teaching?.trnv?.reason === 'trnv_asked_back' && askedBack.teaching?.trnv?.prompt === 'What does he want done?', 'teach: a card that asks him back is not an answer', JSON.stringify(askedBack.teaching));
+  is(!calls.some((call) => call.kind === 'truth' && call.url.includes('/provisional/update')) && askedBack.card.authority.delta === 'generating', 'teach: nothing is written from a question back, and the card keeps her decision', JSON.stringify(askedBack.card));
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

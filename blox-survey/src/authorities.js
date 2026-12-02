@@ -395,6 +395,12 @@ async function teach(env, question, evidence, decision) {
     }
     const answer = String(card.answer || '').trim().slice(0, MAX_ANSWER_CHARS);
     if (!answer) return { ok: false, reason: 'trnv_no_answer', card, answer: '' };
+    // The communicator is a dial, not an encyclopaedia: asked a question it does not hold, it
+    // asks him what he wants done and offers the moves. That card is a turn in a conversation,
+    // not an answer, so it is carried back for him to see and never written into the ledger —
+    // only an answer with no choices offered is an answer.
+    const choices = Array.isArray(card.options) ? card.options.filter(Boolean) : [];
+    if (choices.length) return { ok: false, reason: 'trnv_asked_back', card, answer };
     return { ok: true, reason: null, card, answer };
   } catch (error) {
     return { ok: false, reason: 'trnv_unreachable', card: null, answer: '' };
@@ -530,7 +536,15 @@ export async function answerFor(env, question, { material = '', evidence = null 
     const stamp = evidence || { source: 'survey', name: 'upload', planSha: null };
     const handed = await teach(env, asked, stamp, decided.decision);
     if (!handed.ok) {
-      teaching = { trnv: { ok: false, reason: handed.reason }, truth: null };
+      // What it said back is kept, so the surface can put his question to him; it is not truth.
+      teaching = {
+        trnv: {
+          ok: false,
+          reason: handed.reason,
+          ...(handed.card ? { card: handed.card, prompt: handed.answer } : {}),
+        },
+        truth: null,
+      };
     } else {
       const landed = await postProvisional(env, asked, handed.answer, stamp, {
         model: 'survey+trnv',
