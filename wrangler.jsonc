@@ -15,7 +15,10 @@
   "unsafe": {
     "bindings": [
       { "name": "TRUTH", "type": "service", "service": "truth", "environment": "production" },
-      { "name": "ARA", "type": "service", "service": "ara", "environment": "production" }
+      { "name": "ARA", "type": "service", "service": "ara", "environment": "production" },
+      // The communicator: where a question nobody has answered yet is handed to be answered,
+      // and where a card is published so it can be carried and read back by its id.
+      { "name": "TRNV", "type": "service", "service": "trnv", "environment": "production" }
     ]
   },
   // The address this Worker answers on. Declared here rather than clicked into the

@@ -644,6 +644,12 @@ console.log('authorities');
       return handler(request);
     },
   });
+  const fakeTrnv = (handler) => ({
+    fetch: async (request) => {
+      calls.push({ kind: 'trnv', url: request.url, body: await request.clone().json().catch(() => null) });
+      return handler(request);
+    },
+  });
   const master = {
     status: 'ok', layer: 'master', id: 'case-number', source: 'master_truth', verified: true, provisional: false,
     eitl: { verifier: 'justice', last_editor: 'justice' }, meta: { confidence: 0.9, citations: ['filing:9'] },
@@ -782,6 +788,47 @@ console.log('authorities');
   const generatingCard = cardOf({ via: 'ara', question: 'who signed it?', decided: { move: 'question' }, layer: 'none', ledger: { recorded: false }, truth: { status: 'pending' } });
   is(generatingCard.authority.delta === 'generating', 'card: a pending ledger is stamped generating', generatingCard.authority.delta);
   is(cardOf({ via: 'none' }) === null && cardOf(null) === null, 'card: nothing bound makes no card');
+
+  // A question the ledger is still writing has no answer anywhere, so it is handed to the
+  // communicator; the pair comes back and goes into the ledger provisional, carrying the
+  // specimen's stamp. Nothing here promotes: Justice promotes, and the operator decides.
+  calls.length = 0;
+  const blurts = () => { const t = new Error('timed out'); t.name = 'TimeoutError'; throw t; };
+  const taught = await answerFor({
+    TRUTH: fakeTruth((request) => request.url.includes('/resolve') ? blurts()
+      : reply({ status: 'ok', layer: 'provisional', id: 'taught-1', verified: false, provisional: true, source: 'op_candidate', meta: {} })),
+    ARA: fakeAra(() => reply({ id: 'd-7', move: 'question', domain: 'case', clarify: 'which order?', cost: 0 })),
+    TRNV: fakeTrnv(() => reply({ ok: true, card: { question: 'who signs the order?', answer: 'Judge Alvarez signs the continued-date orders.', options: [], decisionId: 501 }, move: 'answer' })),
+    TRUTH_KEY: 'test-key',
+  }, 'who signs the order?', { material: 'Judge Alvarez signs continued-date orders.', evidence: { source: 'survey', name: 'notice.txt', planSha: 'b07f107d', inputHash: 'h1' } });
+  const handed = calls.find((call) => call.kind === 'trnv');
+  is(handed?.url.endsWith('/api/ask') && handed?.body?.text === 'who signs the order?', 'teach: a generating question is handed to the communicator', JSON.stringify(handed?.body));
+  is(/which order\?/.test(String(handed?.body?.context)), 'teach: what she asked is handed over with it', String(handed?.body?.context));
+  const taughtWrite = calls.find((call) => call.kind === 'truth' && call.url.includes('/provisional/update'));
+  is(taughtWrite?.body?.answer === 'Judge Alvarez signs the continued-date orders.', 'teach: the taught words are the answer, not a decision line', String(taughtWrite?.body?.answer));
+  is(taughtWrite?.body?.meta?.qc_passed === false && taughtWrite?.body?.meta?.citations?.[0] === 'survey:notice.txt@b07f107d#h1', 'teach: the write carries the specimen stamp and no verification', JSON.stringify(taughtWrite?.body?.meta?.citations));
+  is(taughtWrite?.body?.meta?.taught_by === 'trnv' && taughtWrite?.body?.meta?.citations?.includes('trnv:501'), 'teach: the entry says who taught it and which card', JSON.stringify(taughtWrite?.body?.meta));
+  is(taughtWrite?.body?.meta?.promotion === 'justice', 'teach: promotion stays with justice', String(taughtWrite?.body?.meta?.promotion));
+  is(!calls.some((call) => /promote|master/i.test(call.url)), 'teach: nothing is promoted from here');
+  is(taught.via === 'trnv' && taught.provisional === true && taught.promotion?.decides === 'operator', 'teach: the answer says who can still change it', JSON.stringify(taught.promotion));
+  is(taught.card.authority.delta === 'nominated' && taught.card.a === 'Judge Alvarez signs the continued-date orders.' && taught.card.options.includes('justice promotes'), 'teach: the card carries the taught words and says justice promotes', JSON.stringify(taught.card));
+
+  // An unbound communicator is reported, and her decision stands on its own.
+  calls.length = 0;
+  const noTrnv = await answerFor({
+    TRUTH: fakeTruth(blurts),
+    ARA: fakeAra(() => reply({ id: 'd-9', move: 'question', domain: 'case', cost: 0 })),
+  }, 'who signs the order?', { material: 'x', evidence: { source: 'survey', name: 'notice.txt', planSha: 'p' } });
+  is(noTrnv.teaching?.trnv?.reason === 'trnv_unbound' && noTrnv.via === 'ara', 'teach: an unbound communicator is reported, not invented around', JSON.stringify(noTrnv.teaching));
+
+  // A move that is not a question is not an enquiry, so nothing goes out.
+  calls.length = 0;
+  await answerFor({
+    TRUTH: fakeTruth(blurts),
+    ARA: fakeAra(() => reply({ id: 'd-10', move: 'answer', domain: 'case', cost: 0 })),
+    TRNV: fakeTrnv(() => reply({ ok: true, card: { answer: 'x' } })),
+  }, 'who signs the order?', { material: 'x' });
+  is(!calls.some((call) => call.kind === 'trnv'), 'teach: only a question is taught');
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

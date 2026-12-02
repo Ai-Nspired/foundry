@@ -323,16 +323,17 @@ function decisionLine(decision) {
   return parts.join(' · ');
 }
 
-// The nomination. answer is what ARA decided, not a sentence she wrote: the survey has no
-// pen. qc_passed is sent false on purpose — the schema defaults it to true, and a record
-// that never met a verifier must not read as if it had.
-async function recordProvisional(env, question, decision, evidence) {
+// The provisional layer, and the only part of truth this Worker writes. qc_passed is sent
+// false on purpose — the schema defaults it to true, and a record that never met a verifier
+// must not read as if it had. Nothing here promotes: promotion is Justice's, and behind her
+// the operator's, so `promotion` is carried on the record as where it would have to go.
+async function postProvisional(env, question, answer, evidence, meta = {}, moreCitations = []) {
   const key = env && env.TRUTH_KEY ? String(env.TRUTH_KEY) : '';
   if (!key) return { recorded: false, reason: 'truth_key_unset', record: null };
   const binding = bound(env, 'TRUTH');
   if (!binding) return { recorded: false, reason: 'truth_unbound', record: null };
-  const answer = decisionLine(decision);
-  if (!answer) return { recorded: false, reason: 'nothing_to_record', record: null };
+  const said = String(answer || '').trim();
+  if (!said) return { recorded: false, reason: 'nothing_to_record', record: null };
   const citation = `survey:${evidence.name}@${evidence.planSha || 'no-plan'}${evidence.inputHash ? `#${evidence.inputHash}` : ''}`;
   try {
     const response = await binding.fetch(new Request('https://truth/api/truth/provisional/update', {
@@ -340,8 +341,8 @@ async function recordProvisional(env, question, decision, evidence) {
       headers: { 'content-type': 'application/json', 'x-admin-key': key },
       body: JSON.stringify({
         input: question,
-        answer,
-        meta: { model: 'survey+ara', confidence: null, citations: [citation], qc_passed: false, evidence },
+        answer: said,
+        meta: { ...meta, citations: [citation, ...moreCitations], qc_passed: false, evidence },
       }),
       signal: AbortSignal.timeout(TRUTH_WRITE_TIMEOUT_MS),
     }));
@@ -352,6 +353,48 @@ async function recordProvisional(env, question, decision, evidence) {
     return { recorded: true, reason: null, record: ledgerRecord(data) };
   } catch (error) {
     return { recorded: false, reason: 'truth_unreachable', record: null };
+  }
+}
+
+// The nomination. answer is what ARA decided, not a sentence she wrote: the survey has no pen.
+function recordProvisional(env, question, decision, evidence) {
+  return postProvisional(env, question, decisionLine(decision), evidence || {}, {
+    model: 'survey+ara',
+    confidence: null,
+    promotion: 'justice',
+  });
+}
+
+// A question the ledger is still writing is one nobody has answered yet, so it is the one case
+// worth teaching. TRNV is the communicator: it asks, and what comes back is a pair — the
+// question, and the words that answered it. A move that is not `question` is not an enquiry, so
+// nothing is handed over for it.
+const TRNV_TIMEOUT_MS = 12_000;
+
+async function teach(env, question, evidence, decision) {
+  const binding = bound(env, 'TRNV');
+  if (!binding) return { ok: false, reason: 'trnv_unbound', card: null, answer: '' };
+  const clue = decision && decision.clarify ? String(decision.clarify).slice(0, 300) : '';
+  try {
+    const response = await binding.fetch(new Request('https://trnv/api/ask', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        text: question,
+        context: clue ? `survey:${evidence.name || 'upload'}\n${clue}` : `survey:${evidence.name || 'upload'}`,
+      }),
+      signal: AbortSignal.timeout(TRNV_TIMEOUT_MS),
+    }));
+    const data = await response.json().catch(() => null);
+    const card = data && data.card && typeof data.card === 'object' ? data.card : null;
+    if (!response.ok || !data || data.ok === false || !card) {
+      return { ok: false, reason: `trnv_${response.status}`, card, answer: '' };
+    }
+    const answer = String(card.answer || '').trim().slice(0, MAX_ANSWER_CHARS);
+    if (!answer) return { ok: false, reason: 'trnv_no_answer', card, answer: '' };
+    return { ok: true, reason: null, card, answer };
+  } catch (error) {
+    return { ok: false, reason: 'trnv_unreachable', card: null, answer: '' };
   }
 }
 
@@ -366,7 +409,7 @@ async function recordProvisional(env, question, decision, evidence) {
 // TRNV's store keeps exactly question, answer and options, so the authority has to be in one
 // of them or a card that travels comes back anonymous. The stamp rides in `options`, the only
 // free field that survives the trip; `authority` is there for the surfaces that can hold it.
-const CARD_STAMP_LIMIT = 6;
+const CARD_STAMP_LIMIT = 7;
 
 export function cardOf(answer) {
   if (!answer || answer.via === 'none') return null;
@@ -377,12 +420,15 @@ export function cardOf(answer) {
   if (!text) return null;
   const delta = answer.via === 'truth'
     ? 'held'
-    : answer.ledger && answer.ledger.recorded === true
+    : (answer.teaching && answer.teaching.truth && answer.teaching.truth.recorded === true) ||
+      (answer.ledger && answer.ledger.recorded === true)
       ? 'nominated'
       : answer.truth && answer.truth.status === 'pending' ? 'generating' : 'unheld';
   const stamp = [`layer ${answer.layer || 'none'}`, delta, `via ${answer.via}`];
   if (answer.verified === true) stamp.push('verified');
   if (answer.provisional === true) stamp.push('provisional');
+  // A card that says provisional has to say who can change that, or it reads as final.
+  if (answer.promotion) stamp.push('justice promotes');
   const evidence = answer.evidence || {};
   if (evidence.name) {
     stamp.push(`specimen ${evidence.name}${evidence.planSha ? '@' + String(evidence.planSha).slice(0, 16) : ''}`);
@@ -414,6 +460,7 @@ export function cardOf(answer) {
           cost: answer.decided.cost ?? null,
         }
         : null,
+      promotion: answer.promotion || null,
     },
   };
 }
@@ -471,23 +518,49 @@ export async function answerFor(env, question, { material = '', evidence = null 
     : { recorded: false, reason: looked.reason, record: null };
   const record = written.record;
 
+  // Only a generating ledger has nothing to answer with, and only her question is an enquiry.
+  // The taught pair goes into the ledger at the provisional layer with the specimen's own
+  // citation, and stops there: diff nominates, Justice promotes, the operator decides.
+  let teaching = null;
+  if (truthState.status === 'pending' && decided.decision && decided.decision.move === 'question') {
+    const stamp = evidence || { source: 'survey', name: 'upload', planSha: null };
+    const handed = await teach(env, asked, stamp, decided.decision);
+    if (!handed.ok) {
+      teaching = { trnv: { ok: false, reason: handed.reason }, truth: null };
+    } else {
+      const landed = await postProvisional(env, asked, handed.answer, stamp, {
+        model: 'survey+trnv',
+        confidence: null,
+        taught_by: 'trnv',
+        promotion: 'justice',
+      }, [`trnv:${handed.card && handed.card.decisionId != null ? handed.card.decisionId : 'ask'}`]);
+      teaching = { trnv: { ok: true, answer: handed.answer, card: handed.card }, truth: landed };
+    }
+  }
+  const heldby = teaching && teaching.truth && teaching.truth.recorded === true ? teaching.truth.record : null;
+
   const remembered = await remember(env, {
     question: asked,
-    answered: decisionLine(decided.decision),
-    via: 'ara',
-    layer: record ? record.layer : 'none',
+    answered: heldby ? teaching.trnv.answer : decisionLine(decided.decision),
+    via: heldby ? 'trnv' : 'ara',
+    layer: heldby ? heldby.layer : record ? record.layer : 'none',
     evidence,
   });
 
   const nominated = {
-    via: 'ara',
+    via: heldby ? 'trnv' : 'ara',
     question: asked,
     // The layer is the ledger's to grant: if it did not accept the entry, this answer is
     // held nowhere, and says so instead of borrowing a layer it was never given.
-    layer: record ? record.layer : 'none',
-    verified: record ? record.verified === true : false,
-    provisional: record ? record.provisional === true : false,
-    id: record ? record.id : null,
+    layer: heldby ? heldby.layer : record ? record.layer : 'none',
+    verified: heldby ? heldby.verified === true : record ? record.verified === true : false,
+    provisional: heldby ? heldby.provisional === true : record ? record.provisional === true : false,
+    id: heldby ? heldby.id : record ? record.id : null,
+    // The words that answered it, when the communicator supplied them. A decision line is not
+    // an answer, and the card says which one it is holding.
+    ...(heldby ? { answer: teaching.trnv.answer } : {}),
+    promotion: { authority: 'justice', route: '/api/ai/truth', decides: 'operator' },
+    teaching,
     decided: decided.decision,
     decision_row: decisionRow,
     ledger: { recorded: written.recorded, reason: written.reason, record },
