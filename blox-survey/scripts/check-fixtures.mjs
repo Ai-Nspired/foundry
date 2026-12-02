@@ -808,9 +808,9 @@ console.log('authorities');
   is(taughtWrite?.body?.answer === 'Judge Alvarez signs the continued-date orders.', 'teach: the taught words are the answer, not a decision line', String(taughtWrite?.body?.answer));
   is(taughtWrite?.body?.meta?.qc_passed === false && taughtWrite?.body?.meta?.citations?.[0] === 'survey:notice.txt@b07f107d#h1', 'teach: the write carries the specimen stamp and no verification', JSON.stringify(taughtWrite?.body?.meta?.citations));
   is(taughtWrite?.body?.meta?.taught_by === 'trnv' && taughtWrite?.body?.meta?.citations?.includes('trnv:501'), 'teach: the entry says who taught it and which card', JSON.stringify(taughtWrite?.body?.meta));
-  is(taughtWrite?.body?.meta?.promotion === 'justice', 'teach: promotion stays with justice', String(taughtWrite?.body?.meta?.promotion));
+  is(taughtWrite?.body?.meta?.promotion === 'operator via justice', 'teach: promotion waits on the operator, through justice', String(taughtWrite?.body?.meta?.promotion));
   is(!calls.some((call) => /promote|master/i.test(call.url)), 'teach: nothing is promoted from here');
-  is(taught.via === 'trnv' && taught.provisional === true && taught.promotion?.decides === 'operator', 'teach: the answer says who can still change it', JSON.stringify(taught.promotion));
+  is(taught.via === 'trnv' && taught.provisional === true && taught.promotion?.by === 'operator' && taught.promotion?.via === 'justice', 'teach: the answer says whose hand can still change it', JSON.stringify(taught.promotion));
   is(taught.card.authority.delta === 'nominated' && taught.card.a === 'Judge Alvarez signs the continued-date orders.' && taught.card.options.includes('justice promotes'), 'teach: the card carries the taught words and says justice promotes', JSON.stringify(taught.card));
 
   // An unbound communicator is reported, and her decision stands on its own.

@@ -325,8 +325,9 @@ function decisionLine(decision) {
 
 // The provisional layer, and the only part of truth this Worker writes. qc_passed is sent
 // false on purpose — the schema defaults it to true, and a record that never met a verifier
-// must not read as if it had. Nothing here promotes: promotion is Justice's, and behind her
-// the operator's, so `promotion` is carried on the record as where it would have to go.
+// must not read as if it had. Nothing here promotes: the operator decides what becomes master
+// truth, and Justice is the hand he uses to do it, so `promotion` is carried on the record as
+// whose decision it is waiting for.
 async function postProvisional(env, question, answer, evidence, meta = {}, moreCitations = []) {
   const key = env && env.TRUTH_KEY ? String(env.TRUTH_KEY) : '';
   if (!key) return { recorded: false, reason: 'truth_key_unset', record: null };
@@ -361,7 +362,7 @@ function recordProvisional(env, question, decision, evidence) {
   return postProvisional(env, question, decisionLine(decision), evidence || {}, {
     model: 'survey+ara',
     confidence: null,
-    promotion: 'justice',
+    promotion: 'operator via justice',
   });
 }
 
@@ -427,7 +428,7 @@ export function cardOf(answer) {
   const stamp = [`layer ${answer.layer || 'none'}`, delta, `via ${answer.via}`];
   if (answer.verified === true) stamp.push('verified');
   if (answer.provisional === true) stamp.push('provisional');
-  // A card that says provisional has to say who can change that, or it reads as final.
+  // A card that says provisional has to say whose hand can change that, or it reads as final.
   if (answer.promotion) stamp.push('justice promotes');
   const evidence = answer.evidence || {};
   if (evidence.name) {
@@ -520,7 +521,8 @@ export async function answerFor(env, question, { material = '', evidence = null 
 
   // Only a generating ledger has nothing to answer with, and only her question is an enquiry.
   // The taught pair goes into the ledger at the provisional layer with the specimen's own
-  // citation, and stops there: diff nominates, Justice promotes, the operator decides.
+  // citation, and stops there: diff nominates, and the operator — Justice, by his own hand —
+  // is the only one who can promote it to master truth.
   let teaching = null;
   if (truthState.status === 'pending' && decided.decision && decided.decision.move === 'question') {
     const stamp = evidence || { source: 'survey', name: 'upload', planSha: null };
@@ -532,7 +534,7 @@ export async function answerFor(env, question, { material = '', evidence = null 
         model: 'survey+trnv',
         confidence: null,
         taught_by: 'trnv',
-        promotion: 'justice',
+        promotion: 'operator via justice',
       }, [`trnv:${handed.card && handed.card.decisionId != null ? handed.card.decisionId : 'ask'}`]);
       teaching = { trnv: { ok: true, answer: handed.answer, card: handed.card }, truth: landed };
     }
@@ -559,7 +561,9 @@ export async function answerFor(env, question, { material = '', evidence = null 
     // The words that answered it, when the communicator supplied them. A decision line is not
     // an answer, and the card says which one it is holding.
     ...(heldby ? { answer: teaching.trnv.answer } : {}),
-    promotion: { authority: 'justice', route: '/api/ai/truth', decides: 'operator' },
+    // He is Justice: the promotion is his decision, taken through the Justice route. No Worker
+    // in this chain promotes anything on its own.
+    promotion: { by: 'operator', via: 'justice', route: '/api/ai/truth' },
     teaching,
     decided: decided.decision,
     decision_row: decisionRow,
