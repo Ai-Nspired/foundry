@@ -20,7 +20,9 @@ import { surveyAny, ACCEPTS } from '../src/ingest.js';
 import { processKey, readAnswer, ocrAnswer, answerKey, isJob, ANSWER_SUFFIX } from './pipeline.js';
 import { scanPages, MIN_PAGE_CHARS, MIN_OCR_CONFIDENCE } from '../src/ocr-gate.js';
 import { reconstruct } from '../src/reconstruct.js';
-import { buildPlan, parseSelection, trimReport, textSummary, diffReports, extractUnits } from '../src/plan.js';
+import { buildPlan, parseSelection, trimReport, textSummary, extractUnits } from '../src/plan.js';
+import { diffops } from '../../lib/diffops/diffops.js';
+import { claims as claimsOf, source as sourceOf } from '../src/claims.js';
 import taxonomy from '../src/taxonomy.json';
 import { RateLimiter } from './limiter.js';
 
@@ -55,7 +57,7 @@ const ROUTE_DOCS = {
   'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; consumer parses via R2 + Queue`,
   'GET /api/result?key=': 'the stored answer for a queued key',
   'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
-  'POST /api/diff': 'two surveys in (key or text), structural changes out',
+  'POST /api/diff': 'two surveys in (key or text), steps from the closed vocabulary out, with residue and the replay verdict',
   'GET /api/file?key=': 'the original bytes for a key, so a browser can OCR them',
   'POST /api/ocr-result?key=': 'pages read in a browser, merged into the stored answer',
   'POST /api/reconstruct?name=': 'survey bytes, rebuild the file, return it with both hashes',
@@ -585,7 +587,15 @@ export default {
       try {
         const left = await sideOf(env, a, 'a.txt');
         const right = await sideOf(env, b, 'b.txt');
-        return json({ ok: true, diff: diffReports(left, right) });
+        // One shape: each report is turned into claims by its reader, and the core
+        // derives, replays and measures the transition. §16.6
+        return json({
+          ok: true,
+          diff: await diffops(
+            { claims: claimsOf(left), sources: [sourceOf(left)] },
+            { claims: claimsOf(right), sources: [sourceOf(right)] },
+          ),
+        });
       } catch (e) {
         return fail('E_DIFF', String((e && e.message) || e), 400);
       }

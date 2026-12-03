@@ -3,6 +3,7 @@
 //   node cli.js <file...>          human report
 //   node cli.js --json <file...>   machine report
 //   node cli.js --reconstruct <file...>  prove the file can be rebuilt byte for byte
+//   node cli.js --diff <a> <b>     derive the steps between two files, then replay them
 //   node cli.js <dir...>           survey a directory into bundle.json + manifest.json
 //                                  (--out <dir> chooses where; default ./survey-bundle)
 
@@ -13,6 +14,9 @@ import { surveyAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
 import { reconstruct } from './src/reconstruct.js';
 import { buildBundle, reasonFor } from './src/bundle.js';
+import { diffops } from '../lib/diffops/diffops.js';
+import { lines } from '../lib/diffops/ripple.js';
+import { claims, source } from './src/claims.js';
 
 const taxonomy = JSON.parse(readFileSync(new URL('./src/taxonomy.json', import.meta.url), 'utf8'));
 const grammar = JSON.parse(readFileSync(new URL('./src/grammar.json', import.meta.url), 'utf8'));
@@ -21,6 +25,7 @@ const args = process.argv.slice(2);
 const asJson = args.includes('--json');
 const plain = args.includes('--plain');
 const checkRebuild = args.includes('--reconstruct');
+const checkDiff = args.includes('--diff');
 
 // `--out` is the one flag that owns the argument after it, so it is taken out before the
 // rest are read as paths.
@@ -94,6 +99,49 @@ if (files.some(isDirectory)) {
 if (outGiven) {
   console.error('--out only applies when a directory is surveyed; file mode writes no bundle');
   process.exit(2);
+}
+
+// A diff compares two files instead of reporting on each. Nothing is written, and the exit
+// status is the proof: 0 only when replaying the derived steps against the first file's
+// snapshot reproduces the second file's. A derivation that cannot reproduce its own
+// destination is a failure, not a warning.
+if (checkDiff) {
+  if (files.length !== 2) {
+    console.error('usage: node cli.js --diff [--json] <origin> <destination>');
+    process.exit(2);
+  }
+
+  let pair;
+  try {
+    pair = files.map((file) => readFileSync(file));
+  } catch (error) {
+    console.error(`survey FAILED: ${reasonFor(error)}`);
+    process.exit(1);
+  }
+
+  const [left, right] = await Promise.all(files.map((file, i) =>
+    surveyAny(pair[i], { name: file, taxonomy, grammar })));
+
+  const result = await diffops(
+    { claims: claims(left), sources: [source(left)] },
+    { claims: claims(right), sources: [source(right)] },
+    { limit: 200 },
+  );
+
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else {
+    process.stdout.write(lines(result));
+    const proof = result.proof ?? {};
+    const replay = proof.reproduction ?? {};
+    const irredundance = proof.irredundance ?? {};
+    process.stdout.write(
+      `replay ${replay.reproduced ? 'PASS' : 'FAIL'} · ` +
+      `irredundance ${irredundance.established ? (irredundance.redundant.length ? `FAIL (${irredundance.redundant.length} redundant)` : 'PASS') : 'not attempted'}\n`,
+    );
+  }
+
+  process.exit(result.proof?.reproduction?.reproduced ? 0 : 1);
 }
 
 // The programmatic entry point. Same engine the page uses, so an agent and a person

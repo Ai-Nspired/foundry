@@ -3,7 +3,7 @@
 // first paragraph, a CSV whose BOM eats the first header, a scan that is reported as an
 // empty file. Each fixture below is one of those cases, frozen with its expected answer.
 //
-// Run: node blox-survey/scripts/check-fixtures.mjs
+// Run: node foundry/scripts/check-fixtures.mjs
 // Exits non-zero on the first failed group, printing every assertion it did check.
 
 import { existsSync } from 'node:fs';

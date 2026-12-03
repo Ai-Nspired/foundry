@@ -13,12 +13,12 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'public');
 
 const FILES = ['index.html', 'code-blox.html', 'code-blox-js.html', 'LICENSE'];
-const DIRS = ['blox-survey'];
+const DIRS = ['foundry'];
 // cli.js and the API worker are server/host code: they are bundled into the Worker by
 // Wrangler, not published as files. src/bundle.js is host code too — it reads directories
 // from disk, which a page cannot do.
 // Fixtures and their checker stay in the repo: they are test inputs, not site assets.
-const EXCLUDE = new Set(['blox-survey/cli.js', 'blox-survey/src/bundle.js', 'blox-survey/worker', 'blox-survey/fixtures', 'blox-survey/scripts']);
+const EXCLUDE = new Set(['foundry/cli.js', 'foundry/src/bundle.js', 'foundry/worker', 'foundry/fixtures', 'foundry/scripts']);
 
 await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT, { recursive: true });
@@ -38,11 +38,11 @@ for (const dir of DIRS) {
 // served from this origin. A CDN would mean a third party seeing every visitor who
 // reads a scan, which defeats the point.
 const VENDOR = [
-  ['node_modules/tesseract.js/dist/tesseract.esm.min.js', 'blox-survey/vendor/tesseract/tesseract.esm.min.js'],
-  ['node_modules/tesseract.js/dist/worker.min.js', 'blox-survey/vendor/tesseract/worker.min.js'],
-  ['node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js', 'blox-survey/vendor/tesseract/core/tesseract-core-simd-lstm.wasm.js'],
-  ['node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js', 'blox-survey/vendor/tesseract/core/tesseract-core-lstm.wasm.js'],
-  ['node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'blox-survey/vendor/tesseract/lang/eng.traineddata.gz'],
+  ['node_modules/tesseract.js/dist/tesseract.esm.min.js', 'foundry/vendor/tesseract/tesseract.esm.min.js'],
+  ['node_modules/tesseract.js/dist/worker.min.js', 'foundry/vendor/tesseract/worker.min.js'],
+  ['node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js', 'foundry/vendor/tesseract/core/tesseract-core-simd-lstm.wasm.js'],
+  ['node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js', 'foundry/vendor/tesseract/core/tesseract-core-lstm.wasm.js'],
+  ['node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'foundry/vendor/tesseract/lang/eng.traineddata.gz'],
 ];
 
 for (const [from, to] of VENDOR) {

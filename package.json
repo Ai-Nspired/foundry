@@ -3,12 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node scripts/build-public.mjs"
+    "build": "node scripts/build-public.mjs",
+    "build:sites": "node scripts/build-public.mjs && npx --yes esbuild@0.24.0 sites/worker.js --bundle --format=esm --platform=neutral --target=es2022 --outfile=sites/dist/worker.js",
+    "test:diffops": "node foundry/scripts/checkdiffops.mjs"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "tesseract.js": "^7.0.0",
     "tesseract.js-core": "^7.0.0",
     "unpdf": "^1.3.2"
+  },
+  "devDependencies": {
+    "wrangler": "^4.170.0"
   }
 }

@@ -154,6 +154,8 @@ export function survey(source, { language, path = '', taxonomy, grammar, hints, 
     });
     report.version = VERSION;
     report.taxonomyVersion = taxonomy?.version ?? null;
+    // No pass 2 ran on a binary payload, so no grammar was consulted.
+    report.grammarVersion = null;
     return report;
   }
 
@@ -187,8 +189,17 @@ export function survey(source, { language, path = '', taxonomy, grammar, hints, 
     }
   }
 
+  // Both instruments are recorded on the snapshot. Pass 2 has its own versioned file, and a
+  // report that named only the taxonomy could not say which grammar took it — so two
+  // snapshots compared later would silently compare two different instruments.
+  //
+  // Only a pass that actually read it names it: the relation pass consults grammar.json for
+  // JavaScript and for nothing else. Stamping it on every report made two surveys of the same
+  // text hash differently depending on whether the caller happened to have loaded a file the
+  // survey never opened, which broke the bundle's "same tree, same digest" guarantee.
   report.version = VERSION;
   report.taxonomyVersion = taxonomy?.version ?? null;
+  report.grammarVersion = lang === 'js' ? grammar?.version ?? null : null;
 
   // Pass 2 is optional: --plain / plain:true omits the tree entirely.
   if (plain) delete report.tree;

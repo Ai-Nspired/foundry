@@ -31,12 +31,12 @@ jobs:
       # Compute only: parse, walk, classify, then rebuild every file from its ranges and
       # compare hashes. No dependencies to install, no model, no network.
       - name: round-trip selftest on the repository's own files
-        run: node blox-survey/cli.js index.html code-blox.html code-blox-js.html
+        run: node foundry/cli.js index.html code-blox.html code-blox-js.html
 
       # Every format with a reader gets one fixture and its expected answer. A reader
       # that regresses fails here, before anything is deployed.
       - name: fixture corpus
-        run: node blox-survey/scripts/check-fixtures.mjs
+        run: node foundry/scripts/check-fixtures.mjs
 
       # The hosting build runs this exact command. Running it in the gate makes a broken
       # build fail the pull request instead of the deploy that publishes the site.
@@ -45,7 +45,7 @@ jobs:
 
       - name: keep the report as a build artifact
         if: always()
-        run: node blox-survey/cli.js --json index.html code-blox.html code-blox-js.html > survey-report.json || true
+        run: node foundry/cli.js --json index.html code-blox.html code-blox-js.html > survey-report.json || true
 
       - uses: actions/upload-artifact@v4
         if: always()
