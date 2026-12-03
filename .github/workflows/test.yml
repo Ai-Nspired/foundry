@@ -1,0 +1,70 @@
+name: test
+
+# Every push and every pull request runs the gates. This job holds no secrets and deploys
+# nothing: it decides whether the tree is correct, and `deploy.yml` decides separately
+# whether anything is published, and only when a person asks for it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: differential gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: install dependencies
+        run: npm ci
+
+      # The core: closed vocabulary, content-first pairing, replay, irredundance, and the
+      # defects that used to hide inside them — a shared span, a same-kind sibling move,
+      # equality over a truncated prefix, order dependence.
+      - name: diffops gate
+        run: node foundry/scripts/checkdiffops.mjs
+
+      # Every format with a reader gets one fixture and its expected answer, so a reader
+      # that regresses fails here rather than after a deploy.
+      - name: fixture corpus
+        run: node foundry/scripts/check-fixtures.mjs
+
+      # The Worker is the deployed surface; a syntax error in it should not wait for a
+      # deploy to be discovered.
+      - name: worker syntax
+        run: |
+          node --check foundry/worker/index.js
+          node --check foundry/worker/pipeline.js
+          node --check foundry/worker/limiter.js
+
+      # The hosting build runs this exact command, so a broken build fails here first.
+      - name: build the published site
+        run: npm run build
+
+      - name: keep the gate output as an artifact
+        if: always()
+        run: |
+          node foundry/scripts/checkdiffops.mjs > diffops-report.txt 2>&1 || true
+          node foundry/scripts/check-fixtures.mjs > fixtures-report.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-reports
+          path: |
+            diffops-report.txt
+            fixtures-report.txt
