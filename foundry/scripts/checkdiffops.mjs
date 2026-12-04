@@ -8,8 +8,11 @@
 // Runs against lib/diffops — the app's engine — not against a copy inside the instrument.
 // No dependencies, no network, no model. Run: node foundry/scripts/checkdiffops.mjs
 
+import { readFileSync } from 'node:fs';
+
 import { diffops, assess, snapshot } from '../../lib/diffops/diffops.js';
 import { NAMES, STEPS, tally, verb } from '../../lib/diffops/names.js';
+import { buildPlan } from '../src/plan.js';
 import { read } from '../reader.js';
 
 let pass = 0;
@@ -202,6 +205,38 @@ const doc = (list, { unit = 'char', sources = [{ id: 'doc', digest: 'v1' }], dom
   const r = await diffops({ claims: one.claims, sources: one.sources }, { claims: two.claims, sources: two.sources });
   is(r.exact === true, 'reader: identical text is exact');
   is(r.counts.carriedfrwrd === 1, 'reader: one block carried', JSON.stringify(r.counts));
+}
+
+// 18 — selection tokens: `kind:` and `group:` name their namespace, and the bare name is the
+// same token. This is the drift it guards: /api/health advertised the prefixes while the parser
+// only matched a bare name, so `?select=kind:text.block` failed E_SELECT and `?select=text.block`
+// worked. Both are now the same selection, and the document is read here to stay in step.
+{
+  const report = {
+    kinds: { 'md.block': 3 },
+    records: [
+      { index: 1, start: 0, end: 10, kind: 'md.block', group: 'content', hash: 'a' },
+      { index: 2, start: 10, end: 20, kind: 'md.heading', group: 'structure', hash: 'b' },
+      { index: 3, start: 20, end: 30, kind: 'md.block', group: 'content', hash: 'c' },
+    ],
+    tree: { nodes: [{ index: 1, depth: 0 }, { index: 2, depth: 1 }, { index: 3, depth: 0 }] },
+  };
+  const units = (spec) => JSON.stringify(buildPlan(report, spec).units.map((unit) => unit.index));
+  const unknown = (spec) => JSON.stringify(buildPlan(report, spec).selection.unknown);
+
+  is(units('kind:md.block') === '[1,3]', 'select: kind: names the kind', units('kind:md.block'));
+  is(units('group:content') === '[1,3]', 'select: group: names the group', units('group:content'));
+  is(units('kind:md.block') === units('md.block'), 'select: the bare name is the same token', units('md.block'));
+  is(units('group:content') === units('content'), 'select: the bare group is the same token', units('content'));
+  is(units('KIND:MD.BLOCK') === '[1,3]', 'select: a prefixed token folds case like a bare one', units('KIND:MD.BLOCK'));
+  is(units('group:structure') === '[2]', 'select: a group selects only its own records', units('group:structure'));
+  is(units('all,-kind:md.block') === '[2]', 'select: a prefixed token negates', units('all,-kind:md.block'));
+  is(unknown('kind:nope') === '["kind:nope"]', 'select: a miss is reported against the kind namespace', unknown('kind:nope'));
+  is(unknown('group:md.block') === '["group:md.block"]', 'select: a kind is not accepted as a group', unknown('group:md.block'));
+  is(units('#2') === '[2]' && units('#1-3') === '[1,2,3]', 'select: record numbers still select');
+
+  const health = readFileSync(new URL('../worker/index.js', import.meta.url), 'utf8');
+  is(/tokens: \['kind:NAME', 'group:NAME'/.test(health), 'health: the document advertises the form the parser takes');
 }
 
 console.log(`diffops: ${pass} passed, ${failures.length} failed`);
