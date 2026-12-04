@@ -306,6 +306,7 @@
             <button class="ghost" id="diffSwap" type="button">swap</button>
             <button class="ghost" id="diffcrdbtn" type="button">copy card</button>
             <button class="ghost" id="trnvdfbtn" type="button">to trnv</button>
+            <button class="ghost" id="diffHear" type="button" title="one event per step: add is up a fifth, drop down a fifth, relocate up a tone, swap down a tone; left-to-right is the start-to-end of the document">hear the diff</button>
           </div>
           <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
         </div>
@@ -1325,6 +1326,7 @@ async function runDiff() {
 function paintDiff(d, a, b) {
   const box = $('diffOut');
   if (!box) return;
+  hearstop();
   lastdf = { d, a, b };
   const counts = d.counts ?? {};
   const steps = d.steps ?? [];
@@ -1373,6 +1375,114 @@ function paintDiff(d, a, b) {
     ${rows}
     ${steps.length > 40 ? `<p class="h">first 40 of ${num(steps.length)} step(s)</p>` : ''}
   `;
+}
+
+/* ----------------------------------------------------------------- hearing a diff */
+
+// A diff is a sequence of steps over a document, so it can be played as one: time is the order
+// of the steps, pitch is the kind of step, pan is where in the document it happened (start on
+// the left, end on the right). `keep` is silent — it is the part that did not move, and nothing
+// is the correct sound for it. What the steps cannot explain gets its own sound at the end,
+// because that is what it is: a part of the answer nothing accounted for.
+
+const HEARTONE = { add: 7, drop: -7, relocate: 2, swap: -2, keep: 0 };
+
+function hearplan(d) {
+  const steps = (d?.steps ?? []).filter((step) => String(step.step ?? '') !== 'keep');
+  const span = steps.reduce((max, step) => Math.max(max, step.to?.end ?? step.end ?? 0), 1);
+  const slot = steps.length ? Math.max(0.03, Math.min(0.11, 16 / steps.length)) : 0;
+  // A transition that does not reproduce is played slightly flat: a wrong answer that is
+  // audible as wrong before anyone checks a digest.
+  const cents = d?.proof?.reproduction?.reproduced === false ? -25 : 0;
+  const events = steps.map((step, index) => {
+    const at = step.to ?? step;
+    const middle = ((at.start ?? 0) + (at.end ?? at.start ?? 0)) / 2;
+    const tone = HEARTONE[String(step.step ?? '')] ?? 0;
+    return {
+      t: index * slot,
+      dur: slot * 0.85,
+      freq: 220 * 2 ** (tone / 12) * 2 ** (cents / 1200),
+      pan: span ? Math.max(-1, Math.min(1, (middle / span) * 2 - 1)) : 0,
+      kind: String(step.step ?? ''),
+    };
+  });
+  const unaccounted = Number(d?.residual?.unaccounted ?? 0);
+  const tail = unaccounted > 0 ? Math.min(2.5, 0.4 + unaccounted / 200) : 0;
+  return {
+    events,
+    residual: tail ? { t: events.length * slot, dur: tail, gain: 0.5 } : null,
+    total: events.length * slot + tail,
+  };
+}
+
+let hear = null;
+
+function hearstop() {
+  const button = $('diffHear');
+  if (hear) {
+    try { hear.ctx.close(); } catch { /* already closed */ }
+    hear = null;
+  }
+  if (button) button.textContent = 'hear the diff';
+}
+
+async function heardiff() {
+  const button = $('diffHear');
+  if (hear) { hearstop(); return; }
+  const plan = hearplan(lastdf?.d);
+  if (!plan.events.length && !plan.residual) return;
+  const Audio = window.AudioContext ?? window.webkitAudioContext;
+  if (!Audio) { if (button) button.textContent = 'no audio in this browser'; return; }
+
+  const ctx = new Audio();
+  await ctx.resume().catch(() => null);
+  const master = ctx.createGain();
+  master.gain.value = 0.2;
+  master.connect(ctx.destination);
+
+  for (const event of plan.events) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const pan = ctx.createStereoPanner();
+    osc.type = event.kind === 'drop' ? 'triangle' : 'sine';
+    osc.frequency.value = event.freq;
+    pan.pan.value = event.pan;
+    const start = ctx.currentTime + 0.05 + event.t;
+    const peak = Math.min(0.012, event.dur / 3);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(0.9, start + peak);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + event.dur);
+    osc.connect(gain).connect(pan).connect(master);
+    osc.start(start);
+    osc.stop(start + event.dur + 0.02);
+  }
+
+  if (plan.residual) {
+    const frames = Math.max(1, Math.floor(ctx.sampleRate * plan.residual.dur));
+    const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < frames; i += 1) data[i] = (Math.random() * 2 - 1) * 0.5;
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const low = ctx.createBiquadFilter();
+    low.type = 'lowpass';
+    low.frequency.value = 240;
+    const gain = ctx.createGain();
+    const start = ctx.currentTime + 0.05 + plan.residual.t;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(plan.residual.gain, start + 0.15);
+    gain.gain.linearRampToValueAtTime(0.0001, start + plan.residual.dur);
+    source.connect(low).connect(gain).connect(master);
+    source.start(start);
+    source.stop(start + plan.residual.dur + 0.02);
+  }
+
+  hear = { ctx };
+  if (button) {
+    button.textContent = 'stop';
+    button.title = `${plan.events.length} event(s) · ${plan.total.toFixed(1)}s`;
+  }
+  setTimeout(() => { if (hear && hear.ctx === ctx) hearstop(); }, (plan.total + 0.4) * 1000);
 }
 
 /* ----------------------------------------------------------------- cards */
@@ -1484,6 +1594,7 @@ async function cardcp(button, card) {
 
 $('castcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, cardcst()));
 $('diffcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, carddf()));
+$('diffHear')?.addEventListener('click', heardiff);
 
 /* -------------------------------------------------------------- trnv hook */
 
