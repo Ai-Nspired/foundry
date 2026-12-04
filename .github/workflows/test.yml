@@ -56,6 +56,11 @@ jobs:
       - name: build the published site
         run: npm run build
 
+      # The Sites surface bundles on its own, and a missing import there was reaching a
+      # deploy instead of failing here. Same class of breakage, same gate.
+      - name: build the sites bundle
+        run: npm run build:sites
+
       - name: keep the gate output as an artifact
         if: always()
         run: |
