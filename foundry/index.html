@@ -1510,30 +1510,53 @@ const trnvcrd = (card) => ({
 });
 const crdlnk = (id) => `${TRNV}/#c=441.0&card=${encodeURIComponent(id)}`;
 
+// The sender half of securecmms: a card that can be checked, not just read. Canonical form is
+// keys sorted, arrays in order, nothing else — the same shape lib/diffops/canon.js serialises —
+// and the digest is SHA-256 over those bytes. The card travels with the digest computed before
+// the digest is added, so a receiver recomputes over the same fields and compares.
+const canon = (value) => {
+  if (Array.isArray(value)) return `[${value.map(canon).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canon(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+};
+const sealdgst = async (body) => {
+  const bytes = new TextEncoder().encode(canon(body));
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `sha256:${hex}`;
+};
+
 async function sndtrnv(button, card) {
   if (!card) return;
   const label = button.textContent;
   button.textContent = 'sending…';
   try {
+    const sealed = trnvcrd(card);
+    sealed.by = 'foundry';
+    sealed.sent = new Date().toISOString();
+    // Sealed last, over everything the receiver will hold: it recomputes this same field list.
+    sealed.digest = await sealdgst(sealed);
     const response = await fetch(`${TRNV}/api/card`, {
       method: 'POST',
       mode: 'cors',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(trnvcrd(card)),
+      body: JSON.stringify(sealed),
     });
-    const body = await response.json().catch(() => null);
-    if (response.ok && body?.ok && body.id) {
-      await copyText(crdlnk(body.id));
+    const answer = await response.json().catch(() => null);
+    if (response.ok && answer?.ok && answer.id) {
+      await copyText(crdlnk(answer.id));
       button.textContent = 'link copied';
-      button.title = crdlnk(body.id);
+      button.title = crdlnk(answer.id);
     } else {
       button.textContent = `refused ${response.status}`;
     }
   } catch (error) {
     button.textContent = 'unreachable';
-    // The browser will not send this until trnv answers the preflight: OPTIONS /api/card
-    // returns 405 today, and the POST response carries no access-control-allow-origin.
-    button.title = 'blocked before sending: trnv does not answer the CORS preflight for /api/card';
+    // trnv answers the preflight now (OPTIONS /api/card → 204 with access-control-allow-origin),
+    // so this only fires when the network or the deployed worker is actually down.
+    button.title = 'blocked before sending: trnv did not answer'; 
     console.warn('trnv: the card was not sent', error);
   }
   setTimeout(() => { button.textContent = label; }, 2400);
