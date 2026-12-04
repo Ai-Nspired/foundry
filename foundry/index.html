@@ -190,6 +190,11 @@
   .diffstrip i.r { background: var(--signal); } .diffstrip i.w { background: var(--warn); }
   .diffstrip i.n { background: var(--fail); } .diffstrip i.u { background: rgba(255,255,255,.14); }
   .diffrow { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.045); font-size: 11.5px; }
+  .dspps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 18px; margin: 12px 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); font-size: 11.5px; }
+  .dspps > div { display: flex; justify-content: space-between; gap: 10px; min-width: 0; }
+  .dspps .k { color: var(--faint); }
+  .dspps .dg { font-family: var(--mono); color: var(--muted); font-size: 10.5px; }
+  .dspps .pass { color: var(--pass); } .dspps .fail { color: var(--fail); } .dspps .warn { color: var(--warn); }
   .dotk { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 8px; background: var(--pass); vertical-align: middle; }
   .dotk.r { background: var(--signal); } .dotk.w { background: var(--warn); } .dotk.n { background: var(--fail); }
 
@@ -1322,7 +1327,11 @@ function paintDiff(d, a, b) {
   lastdf = { d, a, b };
   const counts = d.counts ?? {};
   const steps = d.steps ?? [];
-  const reproduced = d.proof?.reproduction?.reproduced;
+  const proof = d.proof ?? {};
+  const residual = d.residual ?? {};
+  const repro = proof.reproduction ?? {};
+  const irredundance = proof.irredundance ?? {};
+  const reproduced = repro.reproduced;
   const origin = d.origin?.digest;
   if ($('diffLabel')) $('diffLabel').textContent = `${num(counts.relocated)} relocated · ${num(counts.justifiednnvtn)} justified`;
 
@@ -1349,6 +1358,17 @@ function paintDiff(d, a, b) {
     </div>
     <div class="diffstrip">${strip}</div>
     <p class="h">${esc(a.name)} → ${esc(b.name)} · ${num(steps.length)} step(s) · replay ${reproduced ? 'reproduces' : 'does not reproduce'}${origin ? ` · digest ${esc(String(origin).slice(0, 22))}` : ''}</p>
+    <div class="dspps">
+      <div><span class="k">threshold</span><b>${num(proof.threshold ?? 0)}</b></div>
+      <div><span class="k">residual</span><b class="${residual.zero ? 'pass' : 'fail'}">${residual.zero ? 'zero' : `not zero · ${num(residual.unaccounted ?? 0)} unaccounted`}</b></div>
+      <div><span class="k">exact</span><b class="${d.exact ? 'pass' : 'fail'}">${d.exact ? 'exact' : 'not exact'}</b></div>
+      <div><span class="k">reproduction</span><b class="${reproduced ? 'pass' : 'fail'}">${reproduced ? 'reproduces' : 'does not reproduce'} · ${num(repro.applied ?? 0)} applied${repro.skipped?.length ? ` · ${repro.skipped.length} skipped` : ''}</b></div>
+      <div><span class="k">irredundance</span><b class="${irredundance.established ? 'pass' : 'warn'}">${irredundance.established ? 'established' : 'not established'} · ${num(irredundance.required ?? 0)}/${num(irredundance.checked ?? 0)} required</b></div>
+      <div><span class="k">expected</span><span class="dg">${esc(String(repro.expected ?? '—').slice(0, 26))}</span></div>
+      <div><span class="k">actual</span><span class="dg">${esc(String(repro.actual ?? '—').slice(0, 26))}</span></div>
+    </div>
+    ${residual.claims?.length ? `<p class="h">unaccounted: ${residual.claims.slice(0, 6).map((c) => `${esc(c.name ?? '—')}${c.span ? ` ${num(c.span[0])}–${num(c.span[1])}` : ''}`).join(' · ')}${residual.claims.length > 6 ? ` · +${residual.claims.length - 6}` : ''}</p>` : ''}
+    ${irredundance.note ? `<p class="h">${esc(irredundance.note)}</p>` : ''}
     ${rows}
     ${steps.length > 40 ? `<p class="h">first 40 of ${num(steps.length)} step(s)</p>` : ''}
   `;
@@ -1425,6 +1445,25 @@ function carddf() {
     inspected: { base: a.name, candidate: b.name, digest: d.origin?.digest ?? null },
     held: reproduced ? ['replay reproduces the destination'] : [],
     changed: Object.entries(counts).filter(([, n]) => n).map(([name, n]) => `${name} ${n}`),
+    // dspps, kept as given (§5.3): the measurement, not a judgement of the change.
+    dspps: {
+      threshold: d.proof?.threshold ?? null,
+      exact: d.exact ?? null,
+      residual: { zero: d.residual?.zero ?? null, unaccounted: d.residual?.unaccounted ?? null, claims: d.residual?.claims ?? [] },
+      reproduction: {
+        reproduced: d.proof?.reproduction?.reproduced ?? null,
+        applied: d.proof?.reproduction?.applied ?? null,
+        skipped: d.proof?.reproduction?.skipped?.length ?? null,
+        expected: d.proof?.reproduction?.expected ?? null,
+        actual: d.proof?.reproduction?.actual ?? null,
+      },
+      irredundance: {
+        established: d.proof?.irredundance?.established ?? null,
+        basis: d.proof?.irredundance?.basis ?? null,
+        required: d.proof?.irredundance?.required ?? null,
+        checked: d.proof?.irredundance?.checked ?? null,
+      },
+    },
     unresolved: [],
     blocked: d.error ? [String(d.error)] : [],
     notAttempted: [],
