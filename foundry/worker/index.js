@@ -17,7 +17,7 @@
 
 import { VERSION } from '../src/survey.js';
 import { surveyAny, ACCEPTS } from '../src/ingest.js';
-import { readAnswer, ocrAnswer, answerKey, ANSWER_SUFFIX } from './pipeline.js';
+import { processKey, readAnswer, ocrAnswer, answerKey, ANSWER_SUFFIX } from './pipeline.js';
 import { scanPages, MIN_PAGE_CHARS, MIN_OCR_CONFIDENCE } from '../src/ocr-gate.js';
 import { reconstruct } from '../src/reconstruct.js';
 import { buildPlan, parseSelection, trimReport, textSummary, extractUnits } from '../src/plan.js';
@@ -54,7 +54,7 @@ const ROUTE_DOCS = {
   'POST /api/survey': 'bytes in, report out, parsed in the request',
   'POST /api/extract': 'bytes in, selected units with their text out; ?question= is answered by the truth ledger, with its layer, verifier and citations carried, or decided by ARA with standing Memoria beside the specimen and nominated to the provisional layer; ?maxChars= is where the text stops; the answer carries its card — q/a for CODS, question/answer for TRNV — with the authority stamp in options',
   'GET /api/extract?key=': 'the stored answer instead of the bytes, so OCR text reaches extraction',
-  'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; diff parses it, reached over the DIFF service binding`,
+  'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; this Worker parses it in the background`,
   'GET /api/result?key=': 'the stored answer for a queued key',
   'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
   'POST /api/diff': 'two surveys in (key or text), steps from the closed vocabulary out, with residue and the replay verdict',
@@ -224,7 +224,7 @@ async function sideOf(env, value, fallbackName) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
 
@@ -289,8 +289,8 @@ export default {
     const limited = await rateLimited(request, env, WRITE_PATHS.has(url.pathname) ? 'write' : 'read');
     if (limited) return limited;
 
-    // Async door: store, enqueue, return immediately. The key is the content hash, so
-    // sending the same bytes twice costs one parse, not two.
+    // Async door: store, parse after the response, return immediately. The key is the
+    // content hash, so sending the same bytes twice costs one parse, not two.
     if (url.pathname === '/api/upload') {
       if (request.method !== 'POST') return fail('E_METHOD', 'POST the file bytes as the request body', 405);
       const blocked = denied(request, env);
@@ -324,31 +324,19 @@ export default {
         });
       }
 
-      // survey-jobs has one consumer and it is diff's, so the work is not produced into a
-      // queue this Worker cannot consume. The bytes go to diff over the DIFF service
-      // binding: diff parses them and writes the answer beside them in the bucket, which
-      // /api/result below reads back by the same content-hash key.
-      if (!env.DIFF) return fail('E_UPSTREAM', 'the DIFF service binding is not configured', 503);
+      // foundry parses her own uploads. The bytes are already in the bucket under their
+      // content hash, so the parse runs on this Worker after the response is sent
+      // (ctx.waitUntil) and the client keeps the same key to poll. No queue, no other
+      // Worker in the path.
+      ctx.waitUntil(processKey(env, key).catch(() => {
+        // processKey writes the failure into the answer object; letting the rejection
+        // escape would only surface as an unhandled error after the response.
+      }));
 
-      let handed;
-      try {
-        handed = await env.DIFF.fetch(new Request(`https://diff/api/upload?name=${encodeURIComponent(name)}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/octet-stream' },
-          body: body.data,
-        }));
-      } catch (error) {
-        return fail('E_UPSTREAM', `diff did not accept the upload: ${String((error && error.message) || error)}`, 502);
-      }
-      if (!handed.ok) {
-        const detail = await handed.text().catch(() => '');
-        return fail('E_UPSTREAM', `diff refused the upload (${handed.status}): ${detail.slice(0, 300)}`, 502);
-      }
-
-      return json({ ok: true, key, name, sha256: sha, status: 'queued', poll, parsedBy: 'diff' }, 202);
+      return json({ ok: true, key, name, sha256: sha, status: 'queued', poll }, 202);
     }
 
-    // Read back what the consumer produced.
+    // Read back what the background parse wrote.
     if (url.pathname === '/api/result') {
       const blocked = denied(request, env);
       if (blocked) return blocked;
@@ -367,7 +355,7 @@ export default {
       const source = await env.BUCKET.head(key);
       if (!source) return fail('E_NOT_FOUND', `no such job: ${key}`, 404);
 
-      return json({ ok: true, key, status: 'queued', note: 'the consumer has not written a result yet' }, 202);
+      return json({ ok: true, key, status: 'queued', note: 'the parse has not written a result yet' }, 202);
     }
 
     // The bytes behind a key. There is exactly one reason to hand them back: rasterising a

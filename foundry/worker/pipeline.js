@@ -1,9 +1,9 @@
-// R2 + Queue: the path for work that should not sit inside a request.
+// R2 + background parse: the path for work that should not sit inside a request.
 //
-// An object lands in the bucket (posted here, or dropped in by anything with an S3 key),
-// the bucket's event notification puts a message on the queue, and the consumer does the
-// extraction. The caller stops waiting at "queued"; a slow or retried parse costs the
-// caller nothing and cannot time out.
+// An object lands in the bucket and this Worker parses it after the response is sent
+// (ctx.waitUntil from /api/upload), so the caller stops waiting at "queued" and polls the
+// answer instead. The bucket's object-create rule still feeds survey-jobs for objects
+// written straight into R2, and that queue's one consumer is diff, not this Worker.
 //
 // The text-layer check is the cheap gate: pages with text never need OCR, so only the
 // pages that come back empty are candidates for it later. The reading itself happens in
