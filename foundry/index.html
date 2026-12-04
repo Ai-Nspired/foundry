@@ -310,9 +310,7 @@
             <button class="ghost" id="diffWavA" type="button" title="the base side only, at the diff's own timebase, as a small MP3 — load it on one track and take B on another">save A</button>
             <button class="ghost" id="diffWavB" type="button" title="the candidate side only, same length and offsets as take A, as a small MP3">save B</button>
             <button class="ghost" id="sndcrdbtn" type="button" title="the sound differential as a card: the mapping, the shared timebase and what each side carries">sound card</button>
-            <!-- sound to trnv is held back: trnv.ai-n.workers.dev answers OPTIONS /api/card 405
-                 until dno-luigi/trnv#3 lands, so the button could only ever fail. Put it back
-                 (#sndtrnvbtn wired below) once that merge is deployed. -->
+            <button class="ghost" id="sndtrnvbtn" type="button" title="send the sound differential to the turn communicator, with its pulse grid">sound to trnv</button>
           </div>
           <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
         </div>
@@ -1817,7 +1815,7 @@ $('diffHear')?.addEventListener('click', heardiff);
 $('diffWavA')?.addEventListener('click', (event) => savetake(event.currentTarget, 'a'));
 $('diffWavB')?.addEventListener('click', (event) => savetake(event.currentTarget, 'b'));
 $('sndcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, sndcrd()));
-// $('sndtrnvbtn') returns with the trnv card route (trnv#3); see the note in the markup.
+$('sndtrnvbtn')?.addEventListener('click', (event) => sndtrnv(event.currentTarget, sndcrd()));
 
 /* -------------------------------------------------------------- trnv hook */
 
