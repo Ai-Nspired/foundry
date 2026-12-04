@@ -4,8 +4,9 @@ name: test
 # nothing: it decides whether the tree is correct, and `deploy.yml` decides separately
 # whether anything is published, and only when a person asks for it.
 on:
+  # Every branch, not just main: work on a branch is where a regression is introduced, and
+  # a gate that only runs after it lands is a gate on the wrong commit.
   push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
