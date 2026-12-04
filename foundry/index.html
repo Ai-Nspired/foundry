@@ -1449,7 +1449,9 @@ function carddf() {
     dspps: {
       threshold: d.proof?.threshold ?? null,
       exact: d.exact ?? null,
-      residual: { zero: d.residual?.zero ?? null, unaccounted: d.residual?.unaccounted ?? null, claims: d.residual?.claims ?? [] },
+      // Twelve claims is a record of what drifted; the full list travels in the response,
+      // not in the card. `unaccounted` carries the count either way.
+      residual: { zero: d.residual?.zero ?? null, unaccounted: d.residual?.unaccounted ?? null, claims: d.residual?.claims?.slice(0, 12) ?? [] },
       reproduction: {
         reproduced: d.proof?.reproduction?.reproduced ?? null,
         applied: d.proof?.reproduction?.applied ?? null,
