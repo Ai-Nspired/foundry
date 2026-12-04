@@ -309,8 +309,8 @@
             <button class="ghost" id="diffHear" type="button" title="one event per step: add is up a fifth, drop down a fifth, relocate up a tone, swap down a tone; left-to-right is the start-to-end of the document">hear the diff</button>
             <button class="ghost" id="diffWavA" type="button" title="the base side only, at the diff's own timebase, as a small MP3 — load it on one track and take B on another">save A</button>
             <button class="ghost" id="diffWavB" type="button" title="the candidate side only, same length and offsets as take A, as a small MP3">save B</button>
-            <button class="ghost" id="sndcrdbtn" type="button" title="the sound differential as a card: the mapping, the shared timebase and what each side carries">sound card</button>
-            <button class="ghost" id="sndtrnvbtn" type="button" title="send the sound differential to the turn communicator, with its pulse grid">sound to trnv</button>
+            <button class="ghost" id="sendcrdbtn" type="button" title="the sound differential as a card: the mapping, the shared timebase and what each side carries">sound card</button>
+            <button class="ghost" id="sendtrnvbtn" type="button" title="send the sound differential to the turn communicator, with its pulse grid">sound to trnv</button>
           </div>
           <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
         </div>
@@ -1638,7 +1638,7 @@ async function renderwav(d, side = 'both') {
 // this leaves the app and comes back as a link, so the audible form gets one too: what was
 // played, over what timebase, with which events on which side. The audio is the two WAVs; the
 // card is what a receiver can key on without holding the bytes.
-function sndcrd() {
+function sendcrd() {
   const card = carddf();
   if (!card) return null;
   const { d, a, b } = lastdf;
@@ -1647,7 +1647,7 @@ function sndcrd() {
   const both = hearplan(d);
   return {
     ...card,
-    id: card.id.replace(/^diff-/, 'snd-'),
+    id: card.id.replace(/^diff-/, 'sound-'),
     q: `what does the change from ${a.name} to ${b.name} sound like`,
     a: `${both.events.length} event(s) · ${both.total.toFixed(2)}s each side · base ${base.events.length} · candidate ${cand.events.length}`,
     held: [...card.held, 'both sides share one timebase: same length, same offsets'],
@@ -1814,8 +1814,8 @@ $('diffcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget
 $('diffHear')?.addEventListener('click', heardiff);
 $('diffWavA')?.addEventListener('click', (event) => savetake(event.currentTarget, 'a'));
 $('diffWavB')?.addEventListener('click', (event) => savetake(event.currentTarget, 'b'));
-$('sndcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, sndcrd()));
-$('sndtrnvbtn')?.addEventListener('click', (event) => sndtrnv(event.currentTarget, sndcrd()));
+$('sendcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, sendcrd()));
+$('sendtrnvbtn')?.addEventListener('click', (event) => sendtrnv(event.currentTarget, sendcrd()));
 
 /* -------------------------------------------------------------- trnv hook */
 
@@ -1844,7 +1844,7 @@ const trnvcrd = (card) => ({
   // what each side carries, which is enough to line the files up once they are there.
   ...(card.sound ? { sound: card.sound, pulse: card.sound.pulse } : {}),
 });
-const crdlnk = (id) => `${TRNV}/#c=441.0&card=${encodeURIComponent(id)}`;
+const cardlnk = (id) => `${TRNV}/#c=441.0&card=${encodeURIComponent(id)}`;
 
 // The sender half of securecmms: a card that can be checked, not just read. Canonical form is
 // keys sorted, arrays in order, nothing else — the same shape lib/diffops/canon.js serialises —
@@ -1864,7 +1864,7 @@ const sealdgst = async (body) => {
   return `sha256:${hex}`;
 };
 
-async function sndtrnv(button, card) {
+async function sendtrnv(button, card) {
   if (!card) return;
   const label = button.textContent;
   button.textContent = 'sending…';
@@ -1882,9 +1882,9 @@ async function sndtrnv(button, card) {
     });
     const answer = await response.json().catch(() => null);
     if (response.ok && answer?.ok && answer.id) {
-      await copyText(crdlnk(answer.id));
+      await copyText(cardlnk(answer.id));
       button.textContent = 'link copied';
-      button.title = crdlnk(answer.id);
+      button.title = cardlnk(answer.id);
     } else {
       button.textContent = `refused ${response.status}`;
     }
@@ -1898,8 +1898,8 @@ async function sndtrnv(button, card) {
   setTimeout(() => { button.textContent = label; }, 2400);
 }
 
-$('trnvbtn')?.addEventListener('click', (event) => sndtrnv(event.currentTarget, cardcst()));
-$('trnvdfbtn')?.addEventListener('click', (event) => sndtrnv(event.currentTarget, carddf()));
+$('trnvbtn')?.addEventListener('click', (event) => sendtrnv(event.currentTarget, cardcst()));
+$('trnvdfbtn')?.addEventListener('click', (event) => sendtrnv(event.currentTarget, carddf()));
 
 /* ------------------------------------------------------------- selection bar */
 
