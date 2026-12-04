@@ -7,31 +7,44 @@
 <style>
   * { box-sizing: border-box; }
   :root {
-    --ink: #0a0a0b;
-    --panel: #101012;
-    --panel-2: #16161a;
-    --line: rgba(255, 255, 255, 0.09);
-    --line-strong: rgba(255, 255, 255, 0.18);
-    --text: #ececee;
-    --muted: #8b8f97;
-    --faint: #5c6067;
-    --signal: #ff6b35;
+    --ink: #101014;
+    --panel: #16161d;
+    --panel-2: #1c1c25;
+    --line: #2c2c38;
+    --line-strong: #3a3a48;
+    --text: #f2f2f6;
+    --muted: #a2a2b0;
+    --faint: #6f6f80;
+    --signal: #c41e3a;
+    --sel: #3a1620;
     --pass: #3ddc84;
     --fail: #ff4d4d;
-    --warn: #f5c451;
+    --warn: #e0a33a;
     --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   html, body { height: 100%; }
   body {
     margin: 0;
     background: var(--ink);
     color: var(--text);
-    font-family: var(--mono);
+    font-family: var(--sans);
     font-size: 13px;
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
   }
   .shell { max-width: 1560px; margin: 0 auto; padding: 22px 22px 48px; }
+  pre, code, .srcline, .plan { font-family: var(--mono); }
+
+  /* ---------- tabs: one pane at a time ---------- */
+  .tabs { display: flex; gap: 6px; margin: 16px 0 0; }
+  .tabs .tab { font: inherit; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 7px 16px; cursor: pointer; }
+  .tabs .tab:hover { color: var(--text); border-color: var(--line-strong); }
+  .tabs .tab.on { color: #fff; background: var(--signal); border-color: var(--signal); }
+  .tabs .tab .n { color: rgba(255,255,255,.6); margin-left: 7px; font-size: 10px; }
+  .pane[hidden] { display: none; }
+  .pane > .grid { margin-top: 14px; }
+  #paneExtract > .col, #paneCompare > .col { margin-top: 14px; }
 
   /* ---------- header ---------- */
   header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 20px; padding-bottom: 18px; border-bottom: 1px solid var(--line-strong); }
@@ -202,6 +215,13 @@
     </div>
   </header>
 
+  <nav class="tabs" id="tabs">
+    <button class="tab on" data-tab="cast" type="button">cast</button>
+    <button class="tab" data-tab="extract" type="button">extract<span class="n" id="tabExtractN"></span></button>
+    <button class="tab" data-tab="compare" type="button">compare</button>
+  </nav>
+
+  <div class="pane" id="paneCast">
   <div class="grid grid3">
     <div class="col">
       <section class="panel">
@@ -251,6 +271,23 @@
         <div id="out"><p class="empty">No specimen selected. The report appears here.</p></div>
       </section>
 
+    </div>
+
+    <div class="col srcpanel">
+      <section class="panel srccard">
+        <div class="panel-h"><h2>source</h2><span class="count" id="srcLabel">—</span></div>
+        <div id="srcOut"><p class="empty">Pick a specimen, then click a unit to see where it sits.</p></div>
+      </section>
+    </div>
+  </div>
+  </div>
+
+  <div class="pane" id="paneExtract" hidden>
+    <div class="col" id="paneExtractBody"><p class="empty">Cast a specimen; its groups, kinds and selection appear here.</p></div>
+  </div>
+
+  <div class="pane" id="paneCompare" hidden>
+    <div class="col">
       <section class="panel">
         <div class="panel-h"><h2>two casts, one answer</h2><span class="count" id="diffLabel">—</span></div>
         <div class="panel-b">
@@ -264,13 +301,6 @@
           </div>
           <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
         </div>
-      </section>
-    </div>
-
-    <div class="col srcpanel">
-      <section class="panel srccard">
-        <div class="panel-h"><h2>source</h2><span class="count" id="srcLabel">—</span></div>
-        <div id="srcOut"><p class="empty">Pick a specimen, then click a unit to see where it sits.</p></div>
       </section>
     </div>
   </div>
@@ -454,6 +484,9 @@ function renderList() {
 /* --------------------------------------------------------------- report */
 
 function render() {
+  // The groups and the selection live in their own pane, so the nodes move out of here on
+  // every render; clear the pane first or the last cast's copy would stay behind.
+  document.getElementById('paneExtractBody')?.replaceChildren();
   const s = specimens[selected];
   if (!s) {
     out.innerHTML = '<p class="empty">No specimen selected.</p>';
@@ -703,6 +736,14 @@ function render() {
       paintSelection();
     });
   }
+
+  // Move what belongs to the extract pane into it, once the cast has built it.
+  const extractBody = document.getElementById('paneExtractBody');
+  if (extractBody) {
+    const grps = document.getElementById('groupssct');
+    const sel = document.getElementById('selSect');
+    extractBody.replaceChildren(...[grps, sel].filter(Boolean));
+  }
   // After the selection table is in the page, not before: those rows are what the source
   // pane is clicked through.
   wireSourceRows();
@@ -772,6 +813,8 @@ function paintSelection() {
   const r = s.report;
   const plan = buildPlan(r, s.sel, { taxonomy });
   lastPlan = plan;
+  const tabN = document.getElementById('tabExtractN');
+  if (tabN) tabN.textContent = `${num(plan.selected.units)}/${num(plan.records.considered)}`;
   paintgrps(plan);
   const picked = new Set(plan.units.map((unit) => unit.index));
   const groups = [...new Set(plan.kinds.map((k) => k.group).filter(Boolean))].sort();
@@ -1006,6 +1049,24 @@ async function copyText(value) {
     area.remove();
   }
 }
+
+/* ------------------------------------------------------------------ tabs */
+
+// Three panes, one at a time: cast reads the specimen, extract shapes what a caller gets,
+// compare puts two casts side by side. Nothing is hidden that a tab label doesn't name.
+const tabBar = document.getElementById('tabs');
+function showTab(name) {
+  for (const pane of document.querySelectorAll('.pane')) {
+    pane.hidden = pane.id !== `pane${name[0].toUpperCase()}${name.slice(1)}`;
+  }
+  for (const button of tabBar.querySelectorAll('[data-tab]')) {
+    button.classList.toggle('on', button.dataset.tab === name);
+  }
+}
+tabBar?.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-tab]');
+  if (button) showTab(button.dataset.tab);
+});
 
 /* ---------------------------------------------------------------- groups */
 
