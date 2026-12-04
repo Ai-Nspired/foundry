@@ -622,7 +622,7 @@ function render() {
     // same name further down the page.
     parts.push(`<div class="sect"><details><summary>kinds — ${num(kinds.length)} <em>· what the taxonomy claimed</em></summary>
       <table><tr><th>kind</th><th>count</th><th>bytes</th><th></th></tr>${
-        kinds.map(([k, n]) => `<tr><td class="kind">${esc(k)}</td><td class="n">${num(n)}</td><td class="n">${num(r.kindBytes?.[k])}</td><td class="n"><button class="ghost" data-pick-kind="${esc(k)}" type="button">select</button></td></tr>`).join('')
+        kinds.map(([k, n]) => `<tr><td class="kind">${esc(k)}</td><td class="n">${num(n)}</td><td class="n">${num(r.kindBytes?.[k])}</td><td class="n"><button class="ghost" data-pickknd="${esc(k)}" type="button">select</button></td></tr>`).join('')
       }</table></details></div>`);
   }
 
@@ -678,7 +678,7 @@ function render() {
     parts.push('<div class="sect"><p class="empty">Nothing classifiable was found in this file.</p></div>');
   }
 
-  parts.push(`<div class="sect" id="domainsSect"></div>`);
+  parts.push(`<div class="sect" id="domainssct"></div>`);
   parts.push(`<div class="sect" id="selSect"></div>`);
 
   parts.push(`<div class="sect" style="display:flex;justify-content:flex-end;padding:10px 16px">
@@ -693,11 +693,11 @@ function render() {
 
   // Selecting a type from the kinds table means the same thing as checking that kind in the
   // extract section: only those units, nothing else.
-  for (const button of out.querySelectorAll('[data-pick-kind]')) {
+  for (const button of out.querySelectorAll('[data-pickknd]')) {
     button.addEventListener('click', () => {
       const sp = specimens[selected];
       if (!sp) return;
-      sp.sel = { include: [button.dataset.pickKind], exclude: [] };
+      sp.sel = { include: [button.dataset.pickknd], exclude: [] };
       sp.selText = '';
       paintSelection();
     });
@@ -771,7 +771,7 @@ function paintSelection() {
   const r = s.report;
   const plan = buildPlan(r, s.sel, { taxonomy });
   lastPlan = plan;
-  paintDomains(plan);
+  paintdmns(plan);
   const picked = new Set(plan.units.map((unit) => unit.index));
   const groups = [...new Set(plan.kinds.map((k) => k.group).filter(Boolean))].sort();
 
@@ -1012,8 +1012,8 @@ async function copyText(value) {
 // with its share of the file, the kinds inside it and the names that appear under it. A
 // schema written from this knows what a document actually contains before anybody guesses,
 // and `select` narrows extraction to exactly one of those domains.
-function paintDomains(plan) {
-  const box = document.getElementById('domainsSect');
+function paintdmns(plan) {
+  const box = document.getElementById('domainssct');
   if (!box) return;
   const s = specimens[selected];
   const r = s?.report ?? {};
@@ -1046,7 +1046,7 @@ function paintDomains(plan) {
       <td class="n">${num(d.bytes)}</td>
       <td class="n">${share}%</td>
       <td class="h">${kinds}${more}</td>
-      <td class="n"><button class="ghost" data-domain-select="${esc(d.domain)}" type="button">select</button> <button class="ghost" data-domain-fields="${esc(d.domain)}" type="button">fields</button></td>
+      <td class="n"><button class="ghost" data-domainslct="${esc(d.domain)}" type="button">select</button> <button class="ghost" data-domainflds="${esc(d.domain)}" type="button">fields</button></td>
     </tr>`;
   }).join('');
 
@@ -1094,28 +1094,28 @@ function paintDomains(plan) {
   };
 
   box.innerHTML = `<h3>domains <em>— what a schema may assume, measured from this file</em>
-      <span class="g"><button class="ghost" id="domainsCopy" type="button">copy fields</button></span></h3>
+      <span class="g"><button class="ghost" id="domainscp" type="button">copy fields</button></span></h3>
     ${domains.length
       ? `<table><tr><th>domain</th><th>units</th><th>bytes</th><th>share</th><th>kinds</th><th></th></tr>${rows}</table>`
       : '<p class="empty">this cast claimed no domains.</p>'}
     <p class="h">select narrows extraction to one domain; fields copies the bench's extraction request — this file's domains, kinds and terms as fields, state and model included. A hit means filled, not correct.</p>`;
 
-  box.querySelector('#domainsCopy')?.addEventListener('click', async (event) => {
+  box.querySelector('#domainscp')?.addEventListener('click', async (event) => {
     const button = event.currentTarget;
     await copyText(JSON.stringify(request(null), null, 2));
     button.textContent = 'copied';
     setTimeout(() => { button.textContent = 'copy fields'; }, 1400);
   });
-  for (const button of box.querySelectorAll('[data-domain-select]')) {
+  for (const button of box.querySelectorAll('[data-domainslct]')) {
     button.addEventListener('click', () => {
-      s.sel = { include: [button.dataset.domainSelect], exclude: [] };
+      s.sel = { include: [button.dataset.domainslct], exclude: [] };
       s.selText = '';
       paintSelection();
     });
   }
-  for (const button of box.querySelectorAll('[data-domain-fields]')) {
+  for (const button of box.querySelectorAll('[data-domainflds]')) {
     button.addEventListener('click', async () => {
-      await copyText(JSON.stringify(request(button.dataset.domainFields), null, 2));
+      await copyText(JSON.stringify(request(button.dataset.domainflds), null, 2));
       button.textContent = 'copied';
       setTimeout(() => { button.textContent = 'fields'; }, 1400);
     });
