@@ -513,10 +513,10 @@ function render() {
   }
 
   if (r.pdf) {
-    parts.push(`<div class="sect"><h3>pages <em>— ${r.pdf.pageCount} page(s) · ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted</em></h3>
+    parts.push(`<div class="sect"><details><summary>pages — ${r.pdf.pageCount} page(s) <em>· ${num(r.pdf.fileBytes)} B file · ${num(r.pdf.extractedChars)} chars extracted</em></summary>
       <table><tr><th>page</th><th>chars</th><th>ocr conf</th><th>text begins</th></tr>${
         r.pdf.pages.map((p) => `<tr><td class="n">${p.index}</td><td class="n">${num(p.chars)}</td><td class="n">${p.ocrConfidence != null ? p.ocrConfidence : '—'}</td><td class="h">${esc(p.head) || '—'}</td></tr>`).join('')
-      }</table>
+      }</table></details>
       ${gate.ocr.length
         ? `<div class="callout warn" style="margin-top:10px"><strong>needs ocr — page(s) ${gate.ocr.join(', ')}</strong>${
             gate.empty.length ? `${gate.empty.length} page(s) returned no text at all (${gate.empty.join(', ')}). ` : ''
@@ -582,6 +582,7 @@ function render() {
   }
 
   if (r.tree?.nodes?.length || r.tree?.summary?.length) {
+    // A long document is a long walk. The table folds away; the counts stay on the summary.
     const t = r.tree;
     const records = new Map((r.records ?? []).map((rec) => [rec.index, rec]));
     // The walk, not the count. One row per node in the order pass 2 built it, pushed
@@ -605,9 +606,9 @@ function render() {
         <td class="h">${esc(String(rec.head ?? '').slice(0, 56))}</td>
       </tr>`;
     }).join('');
-    parts.push(`<div class="sect"><h3>walk — pass 2 <em>— ${num(kept.length)} node(s)${folded ? ` · ${num(folded)} closing row(s) folded` : ''} · depth ${num(t.maxDepth)} · ${num(t.edges)} edge(s) · ${num(t.roots)} root(s) · containment only</em></h3>
+    parts.push(`<div class="sect"><details><summary>walk — pass 2 — ${num(kept.length)} node(s) <em>${folded ? `· ${num(folded)} closing row(s) folded · ` : '· '}depth ${num(t.maxDepth)} · ${num(t.edges)} edge(s) · ${num(t.roots)} root(s) · containment only</em></summary>
       <table><tr><th>#</th><th>node</th><th>group</th><th>kids</th><th>span</th><th>begins</th></tr>${walk}</table>
-      ${kept.length > walkCap ? `<p class="h">first ${num(walkCap)} of ${num(kept.length)} node(s) — the runs below collapse the rest.</p>` : ''}
+      ${kept.length > walkCap ? `<p class="h">first ${num(walkCap)} of ${num(kept.length)} node(s) — the runs below collapse the rest.</p>` : ''}</details>
       ${t.summary?.length ? `<details><summary>runs — the same walk, collapsed</summary>
       <table><tr><th>depth</th><th>kind</th><th>runs</th><th>count</th></tr>${
         t.summary.slice(0, 40).map((g) => `<tr><td class="n">${g.depth}</td><td class="kind">${esc(g.kind ?? 'unclaimed')}</td><td class="n">${g.from === g.to ? g.from : `${g.from}–${g.to}`}</td><td class="n">${num(g.count)}</td></tr>`).join('')
@@ -617,14 +618,16 @@ function render() {
 
   const kinds = Object.entries(r.kinds ?? {}).sort((a, b) => b[1] - a[1]);
   if (kinds.length) {
-    parts.push(`<div class="sect"><h3>kinds <em>— what the taxonomy claimed</em></h3>
-      <table><tr><th>kind</th><th>count</th><th>bytes</th></tr>${
-        kinds.map(([k, n]) => `<tr><td class="kind">${esc(k)}</td><td class="n">${num(n)}</td><td class="n">${num(r.kindBytes?.[k])}</td></tr>`).join('')
-      }</table></div>`);
+    // One select per kind: choosing a type is a click, not a scroll followed by hunting the
+    // same name further down the page.
+    parts.push(`<div class="sect"><details><summary>kinds — ${num(kinds.length)} <em>· what the taxonomy claimed</em></summary>
+      <table><tr><th>kind</th><th>count</th><th>bytes</th><th></th></tr>${
+        kinds.map(([k, n]) => `<tr><td class="kind">${esc(k)}</td><td class="n">${num(n)}</td><td class="n">${num(r.kindBytes?.[k])}</td><td class="n"><button class="ghost" data-pick-kind="${esc(k)}" type="button">select</button></td></tr>`).join('')
+      }</table></details></div>`);
   }
 
   if (r.anonymous?.length) {
-    parts.push(`<div class="sect"><h3>unclaimed <em>— ${num(r.anonymousCount)} range(s), each one a taxonomy gap</em></h3>
+    parts.push(`<div class="sect"><details><summary>unclaimed — ${num(r.anonymousCount)} range(s) <em>· each one a taxonomy gap</em></summary>
       <table><tr><th>start</th><th>len</th><th>type</th><th>head</th><th>why</th></tr>${
         r.anonymous.map((a) => `<tr>
           <td class="n">${a.start}</td>
@@ -633,7 +636,7 @@ function render() {
           <td class="h">${esc(a.head.slice(0, 52))}</td>
           <td class="why">${esc(a.reason ?? '')}</td>
         </tr>`).join('')
-      }</table></div>`);
+      }</table></details></div>`);
   }
 
   if (r.truncated?.length) {
@@ -654,7 +657,7 @@ function render() {
   }
 
   if (r.units?.length) {
-    parts.push(`<div class="sect"><h3>units — pass 2 <em>— ${num(r.unitCount)} unit(s), ${num(r.edgeCount)} edge(s), roles from grammar.json</em></h3>
+    parts.push(`<div class="sect"><details><summary>units — pass 2 — ${num(r.unitCount)} unit(s) <em>· ${num(r.edgeCount)} edge(s), roles from grammar.json</em></summary>
       <table><tr><th>unit</th><th>kind</th><th>role</th><th>out</th><th>in</th><th>reads</th></tr>${
         r.units.slice(0, 60).map((u) => `<tr>
           <td class="kind">${u.name ? esc(u.name) : '@' + u.start}</td>
@@ -664,7 +667,7 @@ function render() {
           <td class="n">${num(u.fanIn)}</td>
           <td class="h">${esc(u.reads.slice(0, 6).join(', ') || '—')}</td>
         </tr>`).join('')
-      }</table></div>`);
+      }</table></details></div>`);
   }
 
   for (const child of r.children ?? []) {
@@ -687,6 +690,18 @@ function render() {
   lastReport = r;
   updateDiffSelects();
   paintSelection();
+
+  // Selecting a type from the kinds table means the same thing as checking that kind in the
+  // extract section: only those units, nothing else.
+  for (const button of out.querySelectorAll('[data-pick-kind]')) {
+    button.addEventListener('click', () => {
+      const sp = specimens[selected];
+      if (!sp) return;
+      sp.sel = { include: [button.dataset.pickKind], exclude: [] };
+      sp.selText = '';
+      paintSelection();
+    });
+  }
   // After the selection table is in the page, not before: those rows are what the source
   // pane is clicked through.
   wireSourceRows();
@@ -844,7 +859,9 @@ function paintSelection() {
     </div>
     <div class="selbar"><span>groups:</span>${groupBar}</div>
     <div id="rebuildOut" class="callout note" hidden></div>
-    <table><tr><th></th><th>kind</th><th>group</th><th>picked</th><th>bytes</th><th></th></tr>${kindRows}</table>
+    <details><summary>kinds — ${num(plan.kinds.length)} <em>· by domain, each one checkable</em></summary>
+      <table><tr><th></th><th>kind</th><th>group</th><th>picked</th><th>bytes</th><th></th></tr>${kindRows}</table>
+    </details>
     <details open><summary>request — what a caller would send — ${num(plan.selected.units)} unit(s)</summary>
       <pre class="plan">POST <span id="reqUrl">${esc(requestUrl())}</span>
 ⟨the bytes the cast read — ${num(s.report.bytes ?? 0)} B⟩</pre>
