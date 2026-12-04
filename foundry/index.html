@@ -1815,7 +1815,18 @@ $('diffHear')?.addEventListener('click', heardiff);
 $('diffWavA')?.addEventListener('click', (event) => savetake(event.currentTarget, 'a'));
 $('diffWavB')?.addEventListener('click', (event) => savetake(event.currentTarget, 'b'));
 $('sendcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, sendcrd()));
-$('sendtrnvbtn')?.addEventListener('click', (event) => sendtrnv(event.currentTarget, sendcrd()));
+// A sound card carries a transition, so before the first compare there is nothing to send.
+// Say so on the button rather than returning silently, the way save A and save B say there is
+// nothing to render. The pane's own empty state still asks for the compare: this is the press
+// telling you which one is missing.
+$('sendtrnvbtn')?.addEventListener('click', (event) => {
+  const card = sendcrd();
+  if (card) return sendtrnv(event.currentTarget, card);
+  const button = event.currentTarget;
+  const label = button.textContent;
+  button.textContent = 'no differential yet';
+  setTimeout(() => { button.textContent = label; }, 2400);
+});
 
 /* -------------------------------------------------------------- trnv hook */
 
