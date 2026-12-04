@@ -307,6 +307,8 @@
             <button class="ghost" id="diffcrdbtn" type="button">copy card</button>
             <button class="ghost" id="trnvdfbtn" type="button">to trnv</button>
             <button class="ghost" id="diffHear" type="button" title="one event per step: add is up a fifth, drop down a fifth, relocate up a tone, swap down a tone; left-to-right is the start-to-end of the document">hear the diff</button>
+            <button class="ghost" id="diffWavA" type="button" title="the base side only, at the diff's own timebase — load it on one track and take B on another">save A</button>
+            <button class="ghost" id="diffWavB" type="button" title="the candidate side only, same length and offsets as take A">save B</button>
           </div>
           <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
         </div>
@@ -1387,31 +1389,51 @@ function paintDiff(d, a, b) {
 
 const HEARTONE = { add: 7, drop: -7, relocate: 2, swap: -2, keep: 0 };
 
-function hearplan(d) {
-  const steps = (d?.steps ?? []).filter((step) => String(step.step ?? '') !== 'keep');
-  const span = steps.reduce((max, step) => Math.max(max, step.to?.end ?? step.end ?? 0), 1);
-  const slot = steps.length ? Math.max(0.03, Math.min(0.11, 16 / steps.length)) : 0;
+// Which side of the transition holds each kind of step. This is what makes two takes worth
+// playing together: a `keep` is in both, so it is in neither (silence on both tracks); an
+// `add` is only in the candidate and a `drop` only in the base, so those sound on one track
+// alone while everything kept lines up as unison.
+const STEPHAS = {
+  add: { a: false, b: true },
+  drop: { a: true, b: false },
+  relocate: { a: true, b: true },
+  swap: { a: true, b: true },
+  keep: { a: true, b: true },
+};
+
+// `side` is 'a', 'b' or 'both'. Time comes from the full step list on every side, keeps
+// included, so two renders are the same length with their events at the same offsets — put
+// them on two tracks and they are aligned without anyone nudging them.
+function hearplan(d, side = 'both') {
+  const all = d?.steps ?? [];
+  const span = all.reduce((max, step) => Math.max(max, step.to?.end ?? step.end ?? 0), 1);
+  const slot = all.length ? Math.max(0.03, Math.min(0.11, 16 / all.length)) : 0;
   // A transition that does not reproduce is played slightly flat: a wrong answer that is
   // audible as wrong before anyone checks a digest.
   const cents = d?.proof?.reproduction?.reproduced === false ? -25 : 0;
-  const events = steps.map((step, index) => {
+  const events = [];
+  all.forEach((step, index) => {
+    const kind = String(step.step ?? '');
+    if (kind === 'keep') return;
+    const holds = STEPHAS[kind] ?? { a: true, b: true };
+    if (side !== 'both' && !holds[side]) return;
     const at = step.to ?? step;
     const middle = ((at.start ?? 0) + (at.end ?? at.start ?? 0)) / 2;
-    const tone = HEARTONE[String(step.step ?? '')] ?? 0;
-    return {
+    const tone = HEARTONE[kind] ?? 0;
+    events.push({
       t: index * slot,
       dur: slot * 0.85,
       freq: 220 * 2 ** (tone / 12) * 2 ** (cents / 1200),
       pan: span ? Math.max(-1, Math.min(1, (middle / span) * 2 - 1)) : 0,
-      kind: String(step.step ?? ''),
-    };
+      kind,
+    });
   });
   const unaccounted = Number(d?.residual?.unaccounted ?? 0);
   const tail = unaccounted > 0 ? Math.min(2.5, 0.4 + unaccounted / 200) : 0;
   return {
     events,
-    residual: tail ? { t: events.length * slot, dur: tail, gain: 0.5 } : null,
-    total: events.length * slot + tail,
+    residual: tail ? { t: all.length * slot, dur: tail, gain: 0.5 } : null,
+    total: all.length * slot + tail,
   };
 }
 
@@ -1440,6 +1462,20 @@ async function heardiff() {
   master.gain.value = 0.2;
   master.connect(ctx.destination);
 
+  schedulehear(ctx, master, plan);
+
+  hear = { ctx };
+  if (button) {
+    button.textContent = 'stop';
+    button.title = `${plan.events.length} event(s) · ${plan.total.toFixed(1)}s`;
+  }
+  setTimeout(() => { if (hear && hear.ctx === ctx) hearstop(); }, (plan.total + 0.4) * 1000);
+}
+
+// One schedule, two destinations: a live AudioContext plays it now, an OfflineAudioContext
+// renders it to a file. Keeping it in one place is what makes what you heard and what you
+// saved the same thing rather than two implementations that agree today.
+function schedulehear(ctx, master, plan) {
   for (const event of plan.events) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -1457,32 +1493,96 @@ async function heardiff() {
     osc.stop(start + event.dur + 0.02);
   }
 
-  if (plan.residual) {
-    const frames = Math.max(1, Math.floor(ctx.sampleRate * plan.residual.dur));
-    const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < frames; i += 1) data[i] = (Math.random() * 2 - 1) * 0.5;
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    const low = ctx.createBiquadFilter();
-    low.type = 'lowpass';
-    low.frequency.value = 240;
-    const gain = ctx.createGain();
-    const start = ctx.currentTime + 0.05 + plan.residual.t;
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(plan.residual.gain, start + 0.15);
-    gain.gain.linearRampToValueAtTime(0.0001, start + plan.residual.dur);
-    source.connect(low).connect(gain).connect(master);
-    source.start(start);
-    source.stop(start + plan.residual.dur + 0.02);
-  }
+  if (!plan.residual) return;
+  const frames = Math.max(1, Math.floor(ctx.sampleRate * plan.residual.dur));
+  const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < frames; i += 1) data[i] = (Math.random() * 2 - 1) * 0.5;
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  const low = ctx.createBiquadFilter();
+  low.type = 'lowpass';
+  low.frequency.value = 240;
+  const gain = ctx.createGain();
+  const start = ctx.currentTime + 0.05 + plan.residual.t;
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.linearRampToValueAtTime(plan.residual.gain, start + 0.15);
+  gain.gain.linearRampToValueAtTime(0.0001, start + plan.residual.dur);
+  source.connect(low).connect(gain).connect(master);
+  source.start(start);
+  source.stop(start + plan.residual.dur + 0.02);
+}
 
-  hear = { ctx };
-  if (button) {
-    button.textContent = 'stop';
-    button.title = `${plan.events.length} event(s) · ${plan.total.toFixed(1)}s`;
+// 16-bit PCM WAV, the plainest container there is. A file is the only form of this that
+// outlives the tab, and the only form another app can take: tapeflow imports an audio file
+// as a take, so a diff saved here can be put on its deck and heard with tape on it.
+function pcm16(buffer) {
+  const channels = buffer.numberOfChannels;
+  const frames = buffer.length;
+  const bytes = new DataView(new ArrayBuffer(44 + frames * channels * 2));
+  const ascii = (at, text) => {
+    for (let i = 0; i < text.length; i += 1) bytes.setUint8(at + i, text.charCodeAt(i));
+  };
+  ascii(0, 'RIFF');
+  bytes.setUint32(4, 36 + frames * channels * 2, true);
+  ascii(8, 'WAVE');
+  ascii(12, 'fmt ');
+  bytes.setUint32(16, 16, true);
+  bytes.setUint16(20, 1, true);
+  bytes.setUint16(22, channels, true);
+  bytes.setUint32(24, buffer.sampleRate, true);
+  bytes.setUint32(28, buffer.sampleRate * channels * 2, true);
+  bytes.setUint16(32, channels * 2, true);
+  bytes.setUint16(34, 16, true);
+  ascii(36, 'data');
+  bytes.setUint32(40, frames * channels * 2, true);
+  const lanes = Array.from({ length: channels }, (_, c) => buffer.getChannelData(c));
+  let at = 44;
+  for (let i = 0; i < frames; i += 1) {
+    for (let c = 0; c < channels; c += 1) {
+      const sample = Math.max(-1, Math.min(1, lanes[c][i]));
+      bytes.setInt16(at, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      at += 2;
+    }
   }
-  setTimeout(() => { if (hear && hear.ctx === ctx) hearstop(); }, (plan.total + 0.4) * 1000);
+  return new Uint8Array(bytes.buffer);
+}
+
+async function renderwav(d, side = 'both') {
+  const plan = hearplan(d, side);
+  if (!plan.events.length && !plan.residual) return null;
+  const Offline = window.OfflineAudioContext ?? window.webkitOfflineAudioContext;
+  if (!Offline) return null;
+  const ctx = new Offline(2, Math.ceil((plan.total + 0.3) * 44100), 44100);
+  const master = ctx.createGain();
+  master.gain.value = 0.2;
+  master.connect(ctx.destination);
+  schedulehear(ctx, master, plan);
+  return { bytes: pcm16(await ctx.startRendering()), seconds: plan.total, events: plan.events.length };
+}
+
+async function savewav(button, side = 'both') {
+  if (!lastdf) return;
+  const label = button.textContent;
+  button.textContent = 'rendering…';
+  const rendered = await renderwav(lastdf.d, side);
+  if (!rendered) {
+    button.textContent = 'nothing to render';
+    setTimeout(() => { button.textContent = label; }, 2000);
+    return;
+  }
+  // Aligned pair for the deck: two files, same length, same offsets.
+  const take = side === 'a' ? (lastdf.a?.name ?? 'base') : side === 'b' ? (lastdf.b?.name ?? 'candidate') : `${lastdf.a?.name ?? 'base'} - ${lastdf.b?.name ?? 'candidate'}`;
+  const name = `${side === 'both' ? 'diff' : `take ${side}`} ${take}.wav`.replace(/[^\w. \-]+/g, '_');
+  const url = URL.createObjectURL(new Blob([rendered.bytes], { type: 'audio/wav' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  button.textContent = `${Math.round(rendered.bytes.length / 1024)} KB · ${rendered.seconds.toFixed(1)}s`;
+  button.title = name;
+  setTimeout(() => { button.textContent = label; }, 3000);
 }
 
 /* ----------------------------------------------------------------- cards */
@@ -1595,6 +1695,8 @@ async function cardcp(button, card) {
 $('castcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, cardcst()));
 $('diffcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, carddf()));
 $('diffHear')?.addEventListener('click', heardiff);
+$('diffWavA')?.addEventListener('click', (event) => savewav(event.currentTarget, 'a'));
+$('diffWavB')?.addEventListener('click', (event) => savewav(event.currentTarget, 'b'));
 
 /* -------------------------------------------------------------- trnv hook */
 
