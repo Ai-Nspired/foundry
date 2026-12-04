@@ -1,4 +1,4 @@
-// The survey: parse → walk → classify → measure. Compute only.
+// The assay: parse → walk → classify → measure. Compute only.
 // No model, no network, no randomness. Same source in, same report out.
 
 import { parseJs } from './lex-js.js';
@@ -28,11 +28,11 @@ const BY_EXTENSION = {
 };
 
 const DIALECT_NOTES = {
-  jsx: 'JSX is not a grammar we claim, so it is surveyed as text.',
-  ts: 'TypeScript is not a grammar we claim yet, so it is surveyed as text.',
-  tsx: 'TSX is not a grammar we claim yet, so it is surveyed as text.',
-  mts: 'TypeScript is not a grammar we claim yet, so it is surveyed as text.',
-  cts: 'TypeScript is not a grammar we claim yet, so it is surveyed as text.',
+  jsx: 'JSX is not a grammar we claim, so it is assayed as text.',
+  ts: 'TypeScript is not a grammar we claim yet, so it is assayed as text.',
+  tsx: 'TSX is not a grammar we claim yet, so it is assayed as text.',
+  mts: 'TypeScript is not a grammar we claim yet, so it is assayed as text.',
+  cts: 'TypeScript is not a grammar we claim yet, so it is assayed as text.',
 };
 
 // A table that was pasted without a filename still splits the same way on every line,
@@ -113,7 +113,7 @@ export function detectLanguage(source, path = '') {
     return 'css';
   }
   // A recognisable other language must not be claimed as JavaScript just because it
-  // contains the word "class". Name it, survey it as text, and say so in the report.
+  // contains the word "class". Name it, assay it as text, and say so in the report.
   if (family) {
     // `sql`, `yaml` and `toml` are named by content that turns up inside JS strings and
     // template literals all the time, so a plain script's own declarations outrank them.
@@ -132,7 +132,7 @@ export function detectLanguage(source, path = '') {
   return 'text';
 }
 
-// Binary payloads cannot be surveyed yet: no PDF or image extraction exists. Say so
+// Binary payloads cannot be assayed yet: no PDF or image extraction exists. Say so
 // instead of turning bytes into nonsense ranges.
 function looksBinary(source) {
   const sample = source.slice(0, 8192);
@@ -146,7 +146,7 @@ function looksBinary(source) {
   return sample.length > 0 && control / sample.length > 0.02;
 }
 
-export function survey(source, { language, path = '', taxonomy, grammar, hints, alias, plain } = {}) {
+export function assay(source, { language, path = '', taxonomy, grammar, hints, alias, plain } = {}) {
   if (looksBinary(source)) {
     const report = finish(source, 'binary', path, [], {
       binary: true,
@@ -162,13 +162,13 @@ export function survey(source, { language, path = '', taxonomy, grammar, hints, 
   const lang = language || detectLanguage(source, path);
 
   let report;
-  if (lang === 'js') report = surveyJs(source, taxonomy, path, grammar);
-  else if (lang === 'css') report = surveyCss(source, taxonomy, path);
-  else if (lang === 'html') report = surveyHtml(source, taxonomy, path);
-  else if (lang === 'md') report = surveyMarkdown(source, taxonomy, path);
-  else if (lang === 'json') report = surveyJson(source, taxonomy, path);
-  else if (lang === 'csv') report = surveyCsv(source, taxonomy, path, alias);
-  else report = surveyText(source, taxonomy, path, hints);
+  if (lang === 'js') report = assayJs(source, taxonomy, path, grammar);
+  else if (lang === 'css') report = assayCss(source, taxonomy, path);
+  else if (lang === 'html') report = assayHtml(source, taxonomy, path);
+  else if (lang === 'md') report = assayMarkdown(source, taxonomy, path);
+  else if (lang === 'json') report = assayJson(source, taxonomy, path);
+  else if (lang === 'csv') report = assayCsv(source, taxonomy, path, alias);
+  else report = assayText(source, taxonomy, path, hints);
 
   const ext = (/\.([a-z0-9]+)$/i.exec(String(path)) ?? [])[1];
   if (lang === 'text' && ext && DIALECT_NOTES[ext.toLowerCase()]) {
@@ -185,7 +185,7 @@ export function survey(source, { language, path = '', taxonomy, grammar, hints, 
     const family = looksLikeFamily(source);
     if (family) {
       report.looks = family;
-      report.note = `Looks like ${family}: no grammar is claimed for it, so it is surveyed as text. Ranges are exact; structure is not claimed.`;
+      report.note = `Looks like ${family}: no grammar is claimed for it, so it is assayed as text. Ranges are exact; structure is not claimed.`;
     }
   }
 
@@ -194,9 +194,9 @@ export function survey(source, { language, path = '', taxonomy, grammar, hints, 
   // snapshots compared later would silently compare two different instruments.
   //
   // Only a pass that actually read it names it: the relation pass consults grammar.json for
-  // JavaScript and for nothing else. Stamping it on every report made two surveys of the same
+  // JavaScript and for nothing else. Stamping it on every report made two assays of the same
   // text hash differently depending on whether the caller happened to have loaded a file the
-  // survey never opened, which broke the bundle's "same tree, same digest" guarantee.
+  // assay never opened, which broke the bundle's "same tree, same digest" guarantee.
   report.version = VERSION;
   report.taxonomyVersion = taxonomy?.version ?? null;
   report.grammarVersion = lang === 'js' ? grammar?.version ?? null : null;
@@ -209,7 +209,7 @@ export function survey(source, { language, path = '', taxonomy, grammar, hints, 
 
 /* ------------------------------------------------------------------ js */
 
-function surveyJs(source, tax, path, gram) {
+function assayJs(source, tax, path, gram) {
   const parsed = parseJs(source);
   const specs = tax?.languages?.js?.kinds ?? [];
   const byNode = new Map();
@@ -364,7 +364,7 @@ function isUse(parent, key) {
 
 /* ----------------------------------------------------------------- css */
 
-function surveyCss(source, tax, path) {
+function assayCss(source, tax, path) {
   const parsed = parseCss(source);
   const byNode = new Map((tax?.languages?.css?.kinds ?? []).map((k) => [k.node, k]));
 
@@ -401,7 +401,7 @@ function surveyCss(source, tax, path) {
 
 /* ---------------------------------------------------------------- html */
 
-function surveyHtml(source, tax, path) {
+function assayHtml(source, tax, path) {
   const parsed = parseHtml(source);
 
   // A tag is classified into the domain the taxonomy files it under, and the domain is
@@ -441,7 +441,7 @@ function surveyHtml(source, tax, path) {
       group = spec?.group ?? 'content';
       if (node.language) {
         const slice = source.slice(node.start, node.end);
-        const child = survey(slice, { language: node.language, path: `${path}#${node.tag}`, taxonomy: tax });
+        const child = assay(slice, { language: node.language, path: `${path}#${node.tag}`, taxonomy: tax });
         children.push({ base: node.start, host: node.tag, language: node.language, unterminated: !!node.unterminated, report: child });
       }
       if (node.unterminated) unclaimedReason = `<${node.tag}> is never closed`;
@@ -463,7 +463,7 @@ function surveyHtml(source, tax, path) {
 
 /* -------------------------------------------------------- md / json / text */
 
-function surveyMarkdown(source, tax, path) {
+function assayMarkdown(source, tax, path) {
   const parsed = parseMarkdown(source);
   const byNode = new Map((tax?.languages?.md?.kinds ?? []).map((k) => [k.node, k]));
 
@@ -488,7 +488,7 @@ function surveyMarkdown(source, tax, path) {
   });
 }
 
-function surveyJson(source, tax, path) {
+function assayJson(source, tax, path) {
   const parsed = parseJson(source);
   const byNode = new Map((tax?.languages?.json?.kinds ?? []).map((k) => [k.node, k]));
 
@@ -511,9 +511,9 @@ function surveyJson(source, tax, path) {
   });
 }
 
-function surveyCsv(source, tax, path, alias = null) {
+function assayCsv(source, tax, path, alias = null) {
   const parsed = parseCsv(source);
-  // An .xlsx is surveyed with the CSV unit but must not claim CSV kinds, so the caller
+  // An .xlsx is assayed with the CSV unit but must not claim CSV kinds, so the caller
   // names the language whose kinds it wants.
   const kinds = tax?.languages?.[alias ?? 'csv']?.kinds ?? [];
   const byNode = new Map(kinds.map((k) => [k.node, k]));
@@ -544,7 +544,7 @@ function surveyCsv(source, tax, path, alias = null) {
       nonSpace: text.replace(/\s+/g, '').length,
       cells: row.cells.length,
       hash: hash(text),
-      // Offsets only. What is in a cell is extraction's job, not the survey's.
+      // Offsets only. What is in a cell is extraction's job, not the assay's.
       cellOffsets: row.cells.map((cell) => ({ start: cell.start, end: cell.end, quoted: cell.quoted })),
       head: text.replace(/\s+/g, ' ').trim().slice(0, 90),
     };
@@ -580,7 +580,7 @@ function rowAt(records, offset) {
   return records.length ? records[records.length - 1].index : null;
 }
 
-function surveyText(source, tax, path, hints = null) {
+function assayText(source, tax, path, hints = null) {
   const parsed = parseText(source);
   const spec = (tax?.languages?.text?.kinds ?? []).find((k) => k.node === 'block');
 
@@ -649,7 +649,7 @@ function finish(source, language, path, ranges, extra = {}) {
   // One record list for every shape. pdf.pages, csv.records and docx.records are the same
   // idea under three names; this is the one a caller has to learn.
   // `hash` is over the unit's own text, not the file: it lets a caller cite a span and
-  // prove later that the same bytes came back, and it is what makes two surveys diffable
+  // prove later that the same bytes came back, and it is what makes two assays diffable
   // by content instead of by line number.
   const records = ranges.slice(0, 1000).map((r, i) => ({
     index: i + 1,

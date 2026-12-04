@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Survey — pre-determination before extraction</title>
+<title>Assay — pre-determination before extraction</title>
 <style>
   * { box-sizing: border-box; }
   :root {
@@ -155,7 +155,7 @@
 <div class="shell">
   <header>
     <div class="mark">
-      <h1>Survey</h1>
+      <h1>Assay</h1>
       <span class="ver">v0.5</span>
     </div>
     <p>Pre-determination, before extraction and before any decision: parse, walk, classify, measure. Compute only — no model, no network, same input, same report. Upload a file to see what the machine can currently name, and what it cannot.</p>
@@ -182,7 +182,7 @@
             <button class="ghost" data-sample="../code-blox-js.html">code-blox-js.html</button>
             <button class="ghost" data-sample="../code-blox.html">code-blox.html</button>
             <button class="ghost" data-sample="../index.html">index.html</button>
-            <button class="ghost" data-sample="./src/survey.js">survey.js</button>
+            <button class="ghost" data-sample="./src/assay.js">assay.js</button>
           </div>
         </div>
         <ul class="specimens" id="list"></ul>
@@ -205,7 +205,7 @@
         <div class="panel-h"><h2>paste</h2></div>
         <div class="panel-b">
           <textarea id="paste" spellcheck="false" placeholder="…or paste source here" style="width:100%;min-height:110px;resize:vertical;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;color:var(--text);font-family:inherit;font-size:11.5px;padding:10px;"></textarea>
-          <div class="samples"><button class="ghost" id="surveyPaste">survey pasted</button></div>
+          <div class="samples"><button class="ghost" id="assayPaste">assay pasted</button></div>
         </div>
       </section>
     </div>
@@ -219,9 +219,9 @@
   </div>
 
   <div class="foot">
-    <span>survey 0.5 · taxonomy <span id="taxver">—</span></span>
+    <span>assay 0.5 · taxonomy <span id="taxver">—</span></span>
     <span>parser: acorn 8.14.0 (vendored)</span>
-    <span>api: POST /api/survey</span>
+    <span>api: POST /api/assay</span>
     <span>nothing leaves this page</span>
   </div>
 </div>
@@ -231,8 +231,8 @@
   </script>
 
   <script type="module">
-import { VERSION } from './src/survey.js';
-import { surveyAny } from './src/ingest.js';
+import { VERSION } from './src/assay.js';
+import { assayAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
 import { ocrPdf } from './src/ocr.js';
 import { buildPlan, extractUnits } from './src/plan.js';
@@ -276,7 +276,7 @@ fileInput.addEventListener('change', async () => {
   fileInput.value = '';
 });
 
-$('surveyPaste').addEventListener('click', async () => {
+$('assayPaste').addEventListener('click', async () => {
   const text = $('paste').value;
   if (!text.trim()) return;
   await add('pasted', text);
@@ -301,14 +301,14 @@ async function ingest(files) {
       // One dispatcher for every format: the page no longer knows which extractor a file
       // needs, it just hands over the bytes.
       const ext = (/\.([a-z0-9]+)$/i.exec(f.name) ?? [null, 'file'])[1].toLowerCase();
-      await addBinary(f.name, buffer, ext, surveyAny);
+      await addBinary(f.name, buffer, ext, assayAny);
     } catch (e) {
       out.innerHTML = `<div class="callout fail"><strong>read failed</strong><pre>${esc(f.name)}\n${esc(e.message)}</pre></div>`;
     }
   }
 }
 
-// PDF and Word: extract the text layer, then survey it. These are the only paths that
+// PDF and Word: extract the text layer, then assay it. These are the only paths that
 // touch a binary, and the bytes never leave the tab.
 async function addBinary(name, buffer, kind, runner) {
   // The bytes stay here: OCR renders the pages again, and they never leave the tab.
@@ -350,8 +350,8 @@ async function add(name, text) {
 
 async function safe(text, name) {
   try {
-    // Same dispatcher as an upload, so a paste and a file are surveyed by one code path.
-    return await surveyAny(new TextEncoder().encode(text), { name, taxonomy, grammar });
+    // Same dispatcher as an upload, so a paste and a file are assayed by one code path.
+    return await assayAny(new TextEncoder().encode(text), { name, taxonomy, grammar });
   } catch (e) {
     return {
       path: name, language: 'unknown', bytes: text.length, ranges: 0,
@@ -442,7 +442,7 @@ function render() {
       ${r.tokens != null ? `<pre>tokens seen before the failure: ${num(r.tokens)}</pre>` : ''}
     </div></div>`);
   } else if (r.error) {
-    parts.push(`<div class="sect"><div class="callout fail"><strong>survey threw</strong>${esc(r.error)}</div></div>`);
+    parts.push(`<div class="sect"><div class="callout fail"><strong>assay threw</strong>${esc(r.error)}</div></div>`);
   }
 
   if (r.pdf) {
@@ -773,7 +773,7 @@ function paintSelection() {
     <table><tr><th></th><th>kind</th><th>group</th><th>picked</th><th>bytes</th><th></th></tr>${kindRows}</table>
     <details open><summary>request — what a caller would send — ${num(plan.selected.units)} unit(s)</summary>
       <pre class="plan">POST <span id="reqUrl">${esc(requestUrl())}</span>
-⟨the bytes the survey read — ${num(s.report.bytes ?? 0)} B⟩</pre>
+⟨the bytes the assay read — ${num(s.report.bytes ?? 0)} B⟩</pre>
       <table>
         <tr><th>field</th><th>value</th><th>carried</th></tr>
         <tr><td class="kind">select</td><td class="h">${select ? esc(select) : '(everything)'}</td><td class="n">${num(plan.selected.units)} unit(s) · ${num(plan.selected.bytes)} B</td></tr>
@@ -878,7 +878,7 @@ function paintSelection() {
     if (!built.supported) {
       target.hidden = false;
       target.className = 'callout warn';
-      target.innerHTML = `<strong>not rebuildable</strong>${esc(built.reason)} — the original bytes are the archive, not the survey.`;
+      target.innerHTML = `<strong>not rebuildable</strong>${esc(built.reason)} — the original bytes are the archive, not the assay.`;
       return;
     }
 
@@ -972,7 +972,7 @@ async function runJobOcr(button) {
     if (!response.ok) throw new Error(`bytes unavailable: HTTP ${response.status}`);
     const buffer = await response.arrayBuffer();
 
-    const report = await surveyAny(new Uint8Array(buffer), { name: lastJob.body?.name || key, taxonomy, grammar });
+    const report = await assayAny(new Uint8Array(buffer), { name: lastJob.body?.name || key, taxonomy, grammar });
     const gate = scanPages(report);
     const merged = await ocrPdf(report, buffer, {
       pages: gate.ocr,

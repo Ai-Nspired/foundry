@@ -1,4 +1,4 @@
-// What survives the survey: selection, extraction and comparison, in one place.
+// What survives the assay: selection, extraction and comparison, in one place.
 //
 // The report says where every unit is and what it is. This module answers the next
 // question — which units should extraction read — and answers it as plain JSON with a
@@ -151,7 +151,7 @@ export function buildPlan(report, spec = null, { taxonomy = null, limit = 1000 }
   const list = [...kinds.values()].sort((a, b) => b.count - a.count || String(a.kind).localeCompare(String(b.kind)));
 
   const plan = {
-    schema: 'survey.plan/1',
+    schema: 'assay.plan/1',
     version: report?.version ?? null,
     taxonomyVersion: report?.taxonomyVersion ?? null,
     path: report?.path ?? null,
@@ -261,7 +261,7 @@ export function extractUnits(report, { spec = null, taxonomy = null, text = null
 }
 
 // Trimming is for the wire, not the engine: the page and the CLI keep every record, and
-// the API can say "counts only" without re-running the survey.
+// the API can say "counts only" without re-running the assay.
 export function trimReport(report, { limit = null, units = true } = {}) {
   if (!report || typeof report !== 'object') return report;
 
@@ -295,14 +295,14 @@ export function trimReport(report, { limit = null, units = true } = {}) {
   return out;
 }
 
-// A one-screen answer for `Accept: text/plain`, so a phone terminal can read a survey
+// A one-screen answer for `Accept: text/plain`, so a phone terminal can read a assay
 // without a JSON viewer.
 export function textSummary(payload) {
   const report = payload?.report ?? payload;
   const lines = [];
   const num = (n) => Number(n ?? 0).toLocaleString('en-US');
 
-  lines.push(`survey ${report.version ?? ''} · ${report.path ?? '(unnamed)'}`);
+  lines.push(`assay ${report.version ?? ''} · ${report.path ?? '(unnamed)'}`);
   lines.push(`${report.language} · ${num(report.bytes)} B · ${num(report.ranges)} range(s) · coverage ${report.coverage?.pct ?? 0}%`);
   lines.push(`round-trip ${report.selftest?.pass ? 'PASS' : 'FAIL'} · h=${report.selftest?.inputHash ?? '-'} · drift ${num(report.selftest?.drift)}`);
 

@@ -81,7 +81,7 @@ export async function readPages(buffer, pages, { onProgress } = {}) {
   return texts;
 }
 
-// Put the OCR text back into the page it belongs to and survey the file again, so the
+// Put the OCR text back into the page it belongs to and assay the file again, so the
 // report after OCR has the same shape as the report before it.
 export async function ocrPdf(report, buffer, { pages, path = '', taxonomy, grammar, onProgress } = {}) {
   const texts = await readPages(buffer, pages, { onProgress });

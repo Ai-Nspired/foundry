@@ -1,4 +1,4 @@
-// What the survey asks of the authorities it is bound to, and what it writes back.
+// What the assay asks of the authorities it is bound to, and what it writes back.
 //
 // Truth is not a cache in front of a model. It is the ledger of what is held true and of
 // who was allowed to say so: every hit arrives with its layer, whether it was verified,
@@ -153,7 +153,7 @@ async function remember(env, { question, answered, via, layer, evidence }) {
   const said = String(answered || '').replace(/\s+/g, ' ').trim();
   if (!said) return { bound: !!store, wrote: false, id: null, reason: 'nothing_to_remember', kv: null, d1: null };
   const where = [evidence && evidence.name ? evidence.name : 'upload', evidence && evidence.planSha ? `@${evidence.planSha}` : null].filter(Boolean).join('');
-  const text = `${question} — ${said} [survey:${where}; ${via}${layer ? `:${layer}` : ''}${evidence && evidence.inputHash ? `#${evidence.inputHash}` : ''}]`.slice(0, MAX_MEMORY_WRITE_CHARS);
+  const text = `${question} — ${said} [assay:${where}; ${via}${layer ? `:${layer}` : ''}${evidence && evidence.inputHash ? `#${evidence.inputHash}` : ''}]`.slice(0, MAX_MEMORY_WRITE_CHARS);
   const id = await memoryId(text);
   const key = `pref:${id}`;
   const at = new Date().toISOString();
@@ -167,7 +167,7 @@ async function remember(env, { question, answered, via, layer, evidence }) {
     const held = await store.get(key).catch(() => null);
     if (held) kv = { wrote: false, reason: 'already_held' };
     else {
-      const record = { id, text, kind: 'model_suggested', status: 'candidate', source: 'survey', actor: 'survey', at };
+      const record = { id, text, kind: 'model_suggested', status: 'candidate', source: 'assay', actor: 'assay', at };
       try {
         await store.put(key, JSON.stringify(record));
         kv = { wrote: true, reason: null };
@@ -183,7 +183,7 @@ async function remember(env, { question, answered, via, layer, evidence }) {
     text,
     kind: 'model_suggested',
     status: 'candidate',
-    source: 'survey',
+    source: 'assay',
     specimen: (evidence && evidence.name) || null,
     plan_sha: (evidence && evidence.planSha) || null,
     input_hash: (evidence && evidence.inputHash) || null,
@@ -216,7 +216,7 @@ export function evidenceOf({ name, report, extracted, question }) {
   const plan = (extracted && extracted.plan) || {};
   const selected = plan.selected || {};
   return {
-    source: 'survey',
+    source: 'assay',
     name: String(name || 'upload'),
     format: (report && report.language) || null,
     planSha: plan.sha ?? null,
@@ -336,7 +336,7 @@ async function postProvisional(env, question, answer, evidence, meta = {}, moreC
   if (!binding) return { recorded: false, reason: 'truth_unbound', record: null };
   const said = String(answer || '').trim();
   if (!said) return { recorded: false, reason: 'nothing_to_record', record: null };
-  const citation = `survey:${evidence.name}@${evidence.planSha || 'no-plan'}${evidence.inputHash ? `#${evidence.inputHash}` : ''}`;
+  const citation = `assay:${evidence.name}@${evidence.planSha || 'no-plan'}${evidence.inputHash ? `#${evidence.inputHash}` : ''}`;
   try {
     const response = await binding.fetch(new Request('https://truth/api/truth/provisional/update', {
       method: 'POST',
@@ -358,10 +358,10 @@ async function postProvisional(env, question, answer, evidence, meta = {}, moreC
   }
 }
 
-// The nomination. answer is what ARA decided, not a sentence she wrote: the survey has no pen.
+// The nomination. answer is what ARA decided, not a sentence she wrote: the assay has no pen.
 function recordProvisional(env, question, decision, evidence) {
   return postProvisional(env, question, decisionLine(decision), evidence || {}, {
-    model: 'survey+ara',
+    model: 'assay+ara',
     confidence: null,
     promotion: 'operator (justice)',
     promotes_via: 'JUSTICE (ARA)',
@@ -384,7 +384,7 @@ async function teach(env, question, evidence, decision) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         text: question,
-        context: clue ? `survey:${evidence.name || 'upload'}\n${clue}` : `survey:${evidence.name || 'upload'}`,
+        context: clue ? `assay:${evidence.name || 'upload'}\n${clue}` : `assay:${evidence.name || 'upload'}`,
       }),
       signal: AbortSignal.timeout(TRNV_TIMEOUT_MS),
     }));
@@ -423,7 +423,7 @@ const CARD_STAMP_LIMIT = 7;
 export function cardOf(answer) {
   if (!answer || answer.via === 'none') return null;
   // A decision is not prose: when the ledger held nothing, the card says what was decided and
-  // carries the layer it actually reached, rather than inventing a sentence the survey has no
+  // carries the layer it actually reached, rather than inventing a sentence the assay has no
   // pen to write.
   const text = String(answer.answer || (answer.decided ? decisionLine(answer.decided) : '')).trim();
   if (!text) return null;
@@ -523,7 +523,7 @@ export async function answerFor(env, question, { material = '', evidence = null 
   const decisionRow = await recordDecision(env, { question: asked, decision: decided.decision, evidence });
 
   const written = looked.miss
-    ? await recordProvisional(env, asked, decided.decision, evidence || { source: 'survey', name: 'upload', planSha: null })
+    ? await recordProvisional(env, asked, decided.decision, evidence || { source: 'assay', name: 'upload', planSha: null })
     : { recorded: false, reason: looked.reason, record: null };
   const record = written.record;
 
@@ -533,7 +533,7 @@ export async function answerFor(env, question, { material = '', evidence = null 
   // promote it to master truth, taking that decision through JUSTICE (ARA).
   let teaching = null;
   if (truthState.status === 'pending' && decided.decision && decided.decision.move === 'question') {
-    const stamp = evidence || { source: 'survey', name: 'upload', planSha: null };
+    const stamp = evidence || { source: 'assay', name: 'upload', planSha: null };
     const handed = await teach(env, asked, stamp, decided.decision);
     if (!handed.ok) {
       // What it said back is kept, so the surface can put his question to him; it is not truth.
@@ -547,7 +547,7 @@ export async function answerFor(env, question, { material = '', evidence = null 
       };
     } else {
       const landed = await postProvisional(env, asked, handed.answer, stamp, {
-        model: 'survey+trnv',
+        model: 'assay+trnv',
         confidence: null,
         taught_by: 'trnv',
         promotion: 'operator (justice)',

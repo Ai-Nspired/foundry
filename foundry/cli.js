@@ -1,16 +1,16 @@
 #!/usr/bin/env node
-// survey — compute-only pre-determination: parse, walk, classify, measure.
+// assay — compute-only pre-determination: parse, walk, classify, measure.
 //   node cli.js <file...>          human report
 //   node cli.js --json <file...>   machine report
 //   node cli.js --reconstruct <file...>  prove the file can be rebuilt byte for byte
 //   node cli.js --diff <a> <b>     derive the steps between two files, then replay them
-//   node cli.js <dir...>           survey a directory into bundle.json + manifest.json
-//                                  (--out <dir> chooses where; default ./survey-bundle)
+//   node cli.js <dir...>           assay a directory into bundle.json + manifest.json
+//                                  (--out <dir> chooses where; default ./assay-bundle)
 
 import { readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { VERSION } from './src/survey.js';
-import { surveyAny } from './src/ingest.js';
+import { VERSION } from './src/assay.js';
+import { assayAny } from './src/ingest.js';
 import { scanPages } from './src/ocr-gate.js';
 import { reconstruct } from './src/reconstruct.js';
 import { buildBundle, reasonFor } from './src/bundle.js';
@@ -29,14 +29,14 @@ const checkDiff = args.includes('--diff');
 
 // `--out` is the one flag that owns the argument after it, so it is taken out before the
 // rest are read as paths.
-let outDir = 'survey-bundle';
+let outDir = 'assay-bundle';
 let outGiven = false;
 const files = [];
 for (let i = 0; i < args.length; i += 1) {
   // `--out=dir` would otherwise be skipped as an unknown flag and the run would quietly
   // write to the default directory instead of the one asked for.
   if (args[i].startsWith('--out=')) {
-    console.error('usage: --out takes a separate directory argument, e.g. --out survey-bundle');
+    console.error('usage: --out takes a separate directory argument, e.g. --out assay-bundle');
     process.exit(2);
   }
   if (args[i] === '--out') {
@@ -63,7 +63,7 @@ const size = (bytes) => (bytes >= 1024 * 1024
   ? `${(bytes / 1024 / 1024).toFixed(1)} MiB`
   : `${(bytes / 1024).toFixed(1)} KiB`);
 
-// A directory argument means bundle mode: every path is walked and surveyed into one
+// A directory argument means bundle mode: every path is walked and assayed into one
 // artifact, instead of printing a report per file. Files named beside it are taken as given.
 const isDirectory = (path) => {
   try {
@@ -85,7 +85,7 @@ if (files.some(isDirectory)) {
 
   // Nothing reached the disk, so there is no bundle to describe: one named line, exit 1.
   if (result.failure) {
-    console.error(`survey FAILED: ${result.failure.path} — ${result.failure.error}`);
+    console.error(`assay FAILED: ${result.failure.path} — ${result.failure.error}`);
     process.exit(1);
   }
 
@@ -97,7 +97,7 @@ if (files.some(isDirectory)) {
 
 // File mode writes nothing, so the flag is refused rather than accepted and ignored.
 if (outGiven) {
-  console.error('--out only applies when a directory is surveyed; file mode writes no bundle');
+  console.error('--out only applies when a directory is assayed; file mode writes no bundle');
   process.exit(2);
 }
 
@@ -115,12 +115,12 @@ if (checkDiff) {
   try {
     pair = files.map((file) => readFileSync(file));
   } catch (error) {
-    console.error(`survey FAILED: ${reasonFor(error)}`);
+    console.error(`assay FAILED: ${reasonFor(error)}`);
     process.exit(1);
   }
 
   const [left, right] = await Promise.all(files.map((file, i) =>
-    surveyAny(pair[i], { name: file, taxonomy, grammar })));
+    assayAny(pair[i], { name: file, taxonomy, grammar })));
 
   const result = await diffops(
     { claims: claims(left), sources: [source(left)] },
@@ -154,12 +154,12 @@ for (const file of files) {
     bytes = readFileSync(file);
   } catch (error) {
     // Named, not a stack trace; the other files named on the command line are still
-    // surveyed, because one typo should not hide them.
+    // assayed, because one typo should not hide them.
     unreadable.push({ path: file, error: reasonFor(error) });
     continue;
   }
 
-  const report = await surveyAny(bytes, { name: file, taxonomy, grammar });
+  const report = await assayAny(bytes, { name: file, taxonomy, grammar });
   if (plain) delete report.tree;
 
   if (checkRebuild) {
@@ -206,7 +206,7 @@ for (const r of reports) {
   console.log(`${r.path}   ${r.language}   ${num(r.bytes)} B   ${num(r.ranges)} ranges`);
 
   if (r.looks) {
-    console.log(`  looks like ${r.looks}: no grammar claimed, surveyed as text`);
+    console.log(`  looks like ${r.looks}: no grammar claimed, assayed as text`);
   }
 
   if (r.parseError) {
@@ -338,7 +338,7 @@ exitWithGate({ files: reportedFiles, failed: unreadable });
 
 // The gate is narrow on purpose: it fails only when the extractor's own ranges stop
 // round-tripping, when a rebuildable file does not come back byte for byte, or when a
-// named path could not be read. Findings in the surveyed files (a truncated tag, a script
+// named path could not be read. Findings in the assayed files (a truncated tag, a script
 // that will not parse) are reported but do not block a static deploy.
 //
 // One implementation for both modes: a report and a manifest entry describe the same three
@@ -358,7 +358,7 @@ function exitWithGate({ files, failed = [] }) {
   if (broken.length) {
     console.error(`gate FAILED: ${broken.join(', ')} did not round-trip`);
   } else if (files.length && !failed.length) {
-    // A verdict line speaks for every file named. "PASS: 1 file(s)" printed above a survey
+    // A verdict line speaks for every file named. "PASS: 1 file(s)" printed above a assay
     // FAILED line is two verdicts in one run, and the reader keeps whichever they read
     // last. Nothing to say when no file was read (0 files) or when one of them was not
     // (failed): the failure line is the whole story then.
@@ -370,7 +370,7 @@ function exitWithGate({ files, failed = [] }) {
   }
 
   if (failed.length) {
-    console.error(`survey FAILED: ${failed.map((f) => `${f.path} — ${f.error}`).join(', ')}`);
+    console.error(`assay FAILED: ${failed.map((f) => `${f.path} — ${f.error}`).join(', ')}`);
   }
 
   process.exit(gateCode({ files, failed }));

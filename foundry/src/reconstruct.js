@@ -1,4 +1,4 @@
-// Turning a survey back into the file it came from.
+// Turning a assay back into the file it came from.
 //
 // The ranges already partition the source text exactly — that is what the round-trip
 // self-test proves. What is missing is the second half: the text has to go back out in the
@@ -6,7 +6,7 @@
 // back as a different file even though every character is right.
 //
 // Not every format can be rebuilt, and pretending otherwise would be the one lie this
-// tool cannot afford. A `.pdf`, `.doc`, `.xls`, `.eml` or `.rtf` survey holds the text and
+// tool cannot afford. A `.pdf`, `.doc`, `.xls`, `.eml` or `.rtf` assay holds the text and
 // the ranges into that text, not the container: the bytes for those are the stored original
 // (see /api/file), and reconstruction says so instead of producing a plausible-looking
 // impostor.
@@ -145,8 +145,8 @@ export function rebuildable(report) {
     return {
       supported: false,
       reason: language === 'binary'
-        ? 'binary payload: the survey holds the hash and the byte count, not the content'
-        : `${language} is a container: the survey holds its text, not its packaging`,
+        ? 'binary payload: the assay holds the hash and the byte count, not the content'
+        : `${language} is a container: the assay holds its text, not its packaging`,
     };
   }
   if (typeof report?.text !== 'string') {

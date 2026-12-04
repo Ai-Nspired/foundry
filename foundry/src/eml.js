@@ -1,11 +1,11 @@
-// Email (.eml): headers, then MIME parts. The survey keeps what a reader would read —
-// subject, from, to, date and the text bodies — and surveys attachments as documents of
+// Email (.eml): headers, then MIME parts. The assay keeps what a reader would read —
+// subject, from, to, date and the text bodies — and assays attachments as documents of
 // their own, one level deep, because an appeal is usually the letter plus the exhibits.
 //
 // No dependency and no network: boundaries, transfer encodings and charsets are ordinary
 // byte work, and the message is never uploaded anywhere.
 
-import { survey } from './survey.js';
+import { assay } from './assay.js';
 import { parseText } from './lex-text.js';
 import { retag } from './tree.js';
 import { decodeBytes, charsetOf, detectEncoding } from './encoding.js';
@@ -199,7 +199,7 @@ export function extractEml(input) {
   };
 }
 
-export async function surveyEml(data, { path = '', taxonomy, grammar, surveyAttachment = null } = {}) {
+export async function assayEml(data, { path = '', taxonomy, grammar, assayAttachment = null } = {}) {
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
   const parsed = extractEml(data);
 
@@ -234,7 +234,7 @@ export async function surveyEml(data, { path = '', taxonomy, grammar, surveyAtta
     return { kind: section.kind, group: section.group };
   });
 
-  const report = survey(text, { language: 'text', path, taxonomy, grammar, hints });
+  const report = assay(text, { language: 'text', path, taxonomy, grammar, hints });
 
   const attachments = [];
   for (const part of parsed.attachmentParts.slice(0, MAX_ATTACHMENTS)) {
@@ -244,9 +244,9 @@ export async function surveyEml(data, { path = '', taxonomy, grammar, surveyAtta
       bytes: part.bytes.length,
       encoding: part.encoding,
     };
-    if (surveyAttachment && part.bytes.length && part.bytes.length <= MAX_ATTACHMENT_BYTES) {
+    if (assayAttachment && part.bytes.length && part.bytes.length <= MAX_ATTACHMENT_BYTES) {
       try {
-        const child = await surveyAttachment(part.bytes, entry.name);
+        const child = await assayAttachment(part.bytes, entry.name);
         entry.format = child.language;
         entry.ranges = child.ranges;
         entry.coverage = child.coverage?.pct ?? 0;
@@ -279,8 +279,8 @@ export async function surveyEml(data, { path = '', taxonomy, grammar, surveyAtta
   report.note =
     `Message: ${parsed.partCount} MIME part(s), ${parsed.bodies.length} text body(ies), ${parsed.attachmentParts.length} attachment(s). ` +
     `Every range is one block of the composed message (headers first, then each body). ` +
-    `${parsed.htmlOnly ? 'Only an HTML body was present, so tags were stripped before surveying. ' : ''}` +
-    `${attachments.length ? 'Attachments were surveyed too — see eml.attachments. ' : ''}` +
+    `${parsed.htmlOnly ? 'Only an HTML body was present, so tags were stripped before assaying. ' : ''}` +
+    `${attachments.length ? 'Attachments were assayed too — see eml.attachments. ' : ''}` +
     'Quoted replies are labeled eml.quote so they are not attributed to the sender.';
 
   return retag(report, 'eml');

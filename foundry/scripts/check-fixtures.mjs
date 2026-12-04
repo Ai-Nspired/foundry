@@ -13,7 +13,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { surveyAny } from '../src/ingest.js';
+import { assayAny } from '../src/ingest.js';
 import { scanPages } from '../src/ocr-gate.js';
 import { mergeOcrText } from '../src/ocr-merge.js';
 import { buildPlan, extractUnits } from '../src/plan.js';
@@ -39,9 +39,9 @@ function is(condition, label, detail = '') {
   }
 }
 
-async function survey(file) {
+async function assay(file) {
   const bytes = await readFile(join(FIXTURES, file));
-  return surveyAny(bytes, { name: file.split('/').pop(), taxonomy, grammar: {} });
+  return assayAny(bytes, { name: file.split('/').pop(), taxonomy, grammar: {} });
 }
 
 function rebuilds(report, label) {
@@ -51,20 +51,20 @@ function rebuilds(report, label) {
 
 console.log('email');
 {
-  const report = await survey('appeal.eml');
+  const report = await assay('appeal.eml');
   rebuilds(report, 'appeal.eml');
   is(report.language === 'eml', 'appeal.eml: read as email');
   is(report.kinds['eml.quote'] === 1, 'appeal.eml: the quoted reply is marked as one');
   is(report.kinds['eml.header'] === 1, 'appeal.eml: one header block');
   is(/Appeal grounds — notice/.test(report.text), 'appeal.eml: RFC 2047 subject decoded to an em dash');
   const attachment = report.eml?.attachments?.[0];
-  is(attachment?.format === 'csv' && attachment?.pass === true, 'appeal.eml: the base64 exhibit is surveyed as CSV');
+  is(attachment?.format === 'csv' && attachment?.pass === true, 'appeal.eml: the base64 exhibit is assayed as CSV');
   is(attachment?.name === 'exhibits.csv', 'appeal.eml: the exhibit keeps its name');
 }
 
 console.log('rtf');
 {
-  const report = await survey('appeal.rtf');
+  const report = await assay('appeal.rtf');
   rebuilds(report, 'appeal.rtf');
   is(report.language === 'rtf', 'appeal.rtf: read as RTF');
   is(report.rtf?.paragraphs === 5, 'appeal.rtf: five paragraphs', `got ${report.rtf?.paragraphs}`);
@@ -74,7 +74,7 @@ console.log('rtf');
 
 console.log('word and excel');
 {
-  const report = await survey('third-party/simple.doc');
+  const report = await assay('third-party/simple.doc');
   rebuilds(report, 'simple.doc');
   is(report.language === 'doc', 'simple.doc: read as Word binary');
   is(report.doc?.pieceTable === true, 'simple.doc: the piece table was found');
@@ -82,7 +82,7 @@ console.log('word and excel');
   is(/Word 97/.test(report.text), 'simple.doc: the text was recovered');
 }
 {
-  const report = await survey('third-party/Simple.xls');
+  const report = await assay('third-party/Simple.xls');
   rebuilds(report, 'Simple.xls');
   is(report.language === 'xls', 'Simple.xls: read as Excel binary');
   is(report.xls?.sheetCount === 3, 'Simple.xls: three sheets', `got ${report.xls?.sheetCount}`);
@@ -91,17 +91,17 @@ console.log('word and excel');
 
 console.log('encodings');
 {
-  const report = await survey('bom.csv');
+  const report = await assay('bom.csv');
   is(report.encoding?.charset === 'utf-8' && report.encoding?.bom === true, 'bom.csv: the UTF-8 BOM is recognised');
   is(report.text.startsWith('name,role'), 'bom.csv: the BOM is not part of the first cell');
 }
 {
-  const report = await survey('utf16.csv');
+  const report = await assay('utf16.csv');
   is(report.encoding?.charset === 'utf-16le', 'utf16.csv: BOM-less UTF-16 detected', report.encoding?.charset);
   is(/Ada,engineer/.test(report.text), 'utf16.csv: the text decodes');
 }
 {
-  const report = await survey('latin1.txt');
+  const report = await assay('latin1.txt');
   is(report.encoding?.charset === 'windows-1252', 'latin1.txt: falls back to windows-1252', report.encoding?.charset);
   is(/Café/.test(report.text), 'latin1.txt: no replacement characters');
   is(report.encoding?.replacements === 0, 'latin1.txt: nothing was lost');
@@ -109,19 +109,19 @@ console.log('encodings');
 
 console.log('pdf layout');
 {
-  const report = await survey('twocol.pdf');
+  const report = await assay('twocol.pdf');
   is(report.pdf?.columns?.columns === 2, 'twocol.pdf: two columns measured', String(report.pdf?.columns?.columns));
   is(report.pdf?.columns?.multiColumnPages?.includes(1), 'twocol.pdf: page 1 flagged multi-column');
   is(/Left column line 1/.test(report.text), 'twocol.pdf: the text is read');
 }
 {
-  const report = await survey('onecol.pdf');
+  const report = await assay('onecol.pdf');
   is(report.pdf?.columns?.columns === 1, 'onecol.pdf: stays single-column', String(report.pdf?.columns?.columns));
 }
 
 console.log('ocr gate and merge');
 {
-  const report = await survey('scan.pdf');
+  const report = await assay('scan.pdf');
   const gate = scanPages(report);
   is(gate.status === 'needs-ocr', 'scan.pdf: gated as needing OCR', gate.status);
   is(gate.ocr.includes(1), 'scan.pdf: page 1 named');
@@ -152,19 +152,19 @@ console.log('rebuild');
     ['latin1.txt', 'windows-1252'],
   ]) {
     const bytes = await readFile(join(FIXTURES, file));
-    const rebuilt = reconstruct(await survey(file));
+    const rebuilt = reconstruct(await assay(file));
     is(rebuilt.supported, `${file}: rebuildable`);
     is(rebuilt.encoding.charset === charset, `${file}: rebuilt as ${charset}`, rebuilt.encoding.charset);
     is(sha(rebuilt.bytes) === sha(bytes), `${file}: byte-identical`, `${sha(rebuilt.bytes).slice(0, 16)} vs ${sha(bytes).slice(0, 16)}`);
   }
 
-  const known = await survey('bom.csv');
+  const known = await assay('bom.csv');
   const rebuilt = reconstruct(known);
   is(Buffer.from(rebuilt.bytes)[0] === 0xef, 'bom.csv: the byte-order mark is put back');
 
   // A container is refused rather than faked.
   for (const [file, language] of [['twocol.pdf', 'pdf'], ['appeal.rtf', 'rtf'], ['third-party/simple.doc', 'doc']]) {
-    const report = await survey(file);
+    const report = await assay(file);
     const verdict = reconstruct(report);
     is(!verdict.supported && verdict.reason.includes(language), `${file}: refused as a container`, verdict.reason);
   }
@@ -176,13 +176,13 @@ console.log('rebuild');
 
 console.log('bundle');
 {
-  const out = await mkdtemp(join(tmpdir(), 'survey-bundle-'));
+  const out = await mkdtemp(join(tmpdir(), 'assay-bundle-'));
   try {
     const { manifest } = await buildBundle([FIXTURES], { outDir: out, taxonomy, grammar: {} });
     // The walk canonicalises: compare against what the fixtures directory really is.
     const fixturesReal = await realpath(FIXTURES);
 
-    is(manifest.schema === 'survey.manifest/1', 'bundle: the manifest names its schema');
+    is(manifest.schema === 'assay.manifest/1', 'bundle: the manifest names its schema');
 
     // The corpus is fixed, so the walk is compared to it exactly: a fixture dropped from
     // the bundle fails here instead of quietly shrinking the count.
@@ -192,7 +192,7 @@ console.log('bundle');
     ].sort();
     is(
       JSON.stringify(manifest.files.map((f) => f.path)) === JSON.stringify(expected),
-      'bundle: exactly the fixture corpus was surveyed',
+      'bundle: exactly the fixture corpus was assayed',
       manifest.files.map((f) => f.path).join(', '),
     );
 
@@ -239,7 +239,7 @@ console.log('bundle');
     });
     const missing = partial.manifest.failed.find((f) => f.path === 'does-not-exist.txt');
     is(missing?.error === 'no such file or directory', 'bundle: a missing path is a named failure', missing?.error);
-    is(partial.manifest.files.length === manifest.files.length, 'bundle: the rest of the tree is still surveyed');
+    is(partial.manifest.files.length === manifest.files.length, 'bundle: the rest of the tree is still assayed');
 
     // The flag means nothing to a bundle, so it is refused rather than ignored.
     const rejected = spawnSync(process.execPath, [CLI, FIXTURES, '--reconstruct'], { encoding: 'utf8' });
@@ -256,11 +256,11 @@ console.log('bundle');
     );
 
     const mixed = spawnSync(process.execPath, [CLI, missingFile, join(FIXTURES, 'bom.csv')], { encoding: 'utf8' });
-    is(mixed.status === 1 && /round-trip PASS/.test(mixed.stdout ?? ''), 'cli: the other named file is still surveyed');
+    is(mixed.status === 1 && /round-trip PASS/.test(mixed.stdout ?? ''), 'cli: the other named file is still assayed');
     // One verdict per run: the passing file is still reported, but the summary may not
     // claim a pass for a run that also failed to read a file it was handed.
     is(
-      !/gate PASS/.test(mixed.stderr ?? '') && /^survey FAILED: .*does-not-exist\.txt/m.test(mixed.stderr ?? ''),
+      !/gate PASS/.test(mixed.stderr ?? '') && /^assay FAILED: .*does-not-exist\.txt/m.test(mixed.stderr ?? ''),
       'cli: a partly unreadable run prints the failure, not a pass above it',
       (mixed.stderr ?? '').replace(/\n/g, ' | '),
     );
@@ -277,11 +277,11 @@ console.log('bundle');
     // The root follows the tree that was walked, not the shell it was run from.
     is(manifest.root === fixturesReal, 'bundle: root is the tree that was walked', manifest.root);
 
-    const cwdA = await mkdtemp(join(tmpdir(), 'survey-cwd-a-'));
-    const cwdB = await mkdtemp(join(tmpdir(), 'survey-cwd-b-'));
+    const cwdA = await mkdtemp(join(tmpdir(), 'assay-cwd-a-'));
+    const cwdB = await mkdtemp(join(tmpdir(), 'assay-cwd-b-'));
     const fromRepo = spawnSync(process.execPath, [CLI, FIXTURES, '--out', cwdA], { cwd: join(FIXTURES, '..'), encoding: 'utf8' });
     const fromTmp = spawnSync(process.execPath, [CLI, FIXTURES, '--out', cwdB], { cwd: tmpdir(), encoding: 'utf8' });
-    is(fromRepo.status === 0 && fromTmp.status === 0, 'cli: the same tree surveys from two working directories');
+    is(fromRepo.status === 0 && fromTmp.status === 0, 'cli: the same tree assays from two working directories');
 
     const manifestA = JSON.parse(await readFile(join(cwdA, 'manifest.json'), 'utf8'));
     const manifestB = JSON.parse(await readFile(join(cwdB, 'manifest.json'), 'utf8'));
@@ -303,20 +303,20 @@ console.log('bundle');
     const fileModeOut = spawnSync(process.execPath, [CLI, join(FIXTURES, 'bom.csv'), '--out', out], { encoding: 'utf8' });
     is(fileModeOut.status === 2, 'cli: --out in file mode is rejected', String(fileModeOut.status));
 
-    const blockedDir = await mkdtemp(join(tmpdir(), 'survey-out-'));
+    const blockedDir = await mkdtemp(join(tmpdir(), 'assay-out-'));
     const blockedPath = join(blockedDir, 'not-a-directory');
     await writeFile(blockedPath, '');
     const blocked = spawnSync(process.execPath, [CLI, FIXTURES, '--out', blockedPath], { encoding: 'utf8' });
     is(
-      blocked.status === 1 && /survey FAILED: .* — already exists and is not a directory/.test(blocked.stderr ?? ''),
+      blocked.status === 1 && /assay FAILED: .* — already exists and is not a directory/.test(blocked.stderr ?? ''),
       'cli: a failed write is one named line and exit 1',
       (blocked.stderr ?? '').split('\n')[0],
     );
     is(!/^\s+at /m.test(blocked.stderr ?? ''), 'cli: a failed write prints no stack trace');
     await rm(blockedDir, { recursive: true, force: true });
 
-    const emptyDir = await mkdtemp(join(tmpdir(), 'survey-empty-'));
-    const emptyOut = await mkdtemp(join(tmpdir(), 'survey-empty-out-'));
+    const emptyDir = await mkdtemp(join(tmpdir(), 'assay-empty-'));
+    const emptyOut = await mkdtemp(join(tmpdir(), 'assay-empty-out-'));
     const empty = spawnSync(process.execPath, [CLI, emptyDir, '--out', emptyOut], { encoding: 'utf8' });
     is(empty.status === 0 && !/gate PASS/.test(empty.stderr ?? ''), 'cli: an empty directory does not claim a pass');
     await rm(emptyDir, { recursive: true, force: true });
@@ -328,7 +328,7 @@ console.log('bundle');
 
 console.log('bundle skips and dedupe');
 {
-  const tree = await mkdtemp(join(tmpdir(), 'survey-tree-'));
+  const tree = await mkdtemp(join(tmpdir(), 'assay-tree-'));
   try {
     await mkdir(join(tree, 'node_modules'));
     await writeFile(join(tree, 'node_modules', 'pkg.js'), 'export const x = 1;\n');
@@ -341,7 +341,7 @@ console.log('bundle skips and dedupe');
     const first = await buildBundle([tree], { outDir: out, maxBytes: 64, taxonomy, grammar: {} });
     is(
       JSON.stringify(first.manifest.files.map((f) => f.path)) === JSON.stringify(['empty.txt', 'small.txt']),
-      'bundle: only the small regular files are surveyed',
+      'bundle: only the small regular files are assayed',
       first.manifest.files.map((f) => f.path).join(', '),
     );
 
@@ -351,11 +351,11 @@ console.log('bundle skips and dedupe');
     is(reasons['node_modules'] === 'directory skipped by name', 'bundle: node_modules is skipped by name', reasons['node_modules']);
 
     const emptyFile = first.manifest.files.find((f) => f.path === 'empty.txt');
-    is(emptyFile?.ranges === 0 && emptyFile?.roundTrip === true, 'bundle: an empty file surveys cleanly');
+    is(emptyFile?.ranges === 0 && emptyFile?.roundTrip === true, 'bundle: an empty file assays cleanly');
 
-    // The same tree named twice is walked once, and a rerun does not survey its own output.
+    // The same tree named twice is walked once, and a rerun does not assay its own output.
     const second = await buildBundle([tree, tree], { outDir: out, maxBytes: 64, taxonomy, grammar: {} });
-    is(second.manifest.files.length === 2, 'bundle: the same tree twice is surveyed once', String(second.manifest.files.length));
+    is(second.manifest.files.length === 2, 'bundle: the same tree twice is assayed once', String(second.manifest.files.length));
     is(
       second.manifest.skipped.some((s) => s.path === 'out' && s.reason === 'output directory'),
       'bundle: a rerun skips the output directory it wrote',
@@ -368,7 +368,7 @@ console.log('bundle skips and dedupe');
 
 console.log('bundle root is canonical');
 {
-  const tree = await mkdtemp(join(tmpdir(), 'survey-canon-'));
+  const tree = await mkdtemp(join(tmpdir(), 'assay-canon-'));
   try {
     await mkdir(join(tree, 'a'));
     await writeFile(join(tree, 'a', 'x.txt'), 'hello\n');
@@ -380,7 +380,7 @@ console.log('bundle root is canonical');
     is(viaLink.manifest.bundle.sha256 === plain.manifest.bundle.sha256, 'bundle: a symlinked directory keeps the hash');
 
     // A relative path that does not exist is a failure, not a candidate for the root.
-    const elsewhere = await mkdtemp(join(tmpdir(), 'survey-elsewhere-'));
+    const elsewhere = await mkdtemp(join(tmpdir(), 'assay-elsewhere-'));
     const run = spawnSync(
       process.execPath,
       [CLI, join(tree, 'a'), 'missing.txt', '--out', join(tree, 'out-missing')],
@@ -400,7 +400,7 @@ console.log('bundle root is canonical');
     const failedWrite = spawnSync(process.execPath, [CLI, join(tree, 'a'), '--out', blocked], { encoding: 'utf8' });
     is(failedWrite.status === 1, 'cli: a failed write exits 1', String(failedWrite.status));
     is(
-      /survey FAILED: .*manifest\.json — is a directory, not a file/.test(failedWrite.stderr ?? ''),
+      /assay FAILED: .*manifest\.json — is a directory, not a file/.test(failedWrite.stderr ?? ''),
       'cli: EISDIR reads as a sentence, not a Node error dump',
       (failedWrite.stderr ?? '').split('\n')[0],
     );
@@ -424,12 +424,12 @@ console.log('unnamed modules and parse errors');
     'export const load = async (file) => readFile(file, "utf8") + QUERY;',
     '',
   ].join('\n');
-  const surveyBytes = (source, name = '') => surveyAny(new TextEncoder().encode(source), { name, taxonomy, grammar: {} });
+  const assayBytes = (source, name = '') => assayAny(new TextEncoder().encode(source), { name, taxonomy, grammar: {} });
 
   // A module's own syntax outranks a family guess. The guess scans for `select … from`
   // anywhere in the first 8 KB, so a SQL string inside a template literal used to report
-  // a whole module as "looks like sql" and survey it as text.
-  const report = await surveyBytes(module);
+  // a whole module as "looks like sql" and assay it as text.
+  const report = await assayBytes(module);
   is(report.language === 'js', 'module with a SQL template: module syntax wins over the SQL-shaped string', report.language);
   is(report.looks === undefined, 'module with a SQL template: no other family is claimed', String(report.looks));
   is(report.kinds['js.module'] === 2, 'module with a SQL template: both module statements are classified', JSON.stringify(report.kinds));
@@ -439,7 +439,7 @@ console.log('unnamed modules and parse errors');
   // error would point at a line that is perfectly valid.
   // Named, deliberately: the parse path is what is under test here, and an unnamed file
   // would be answering the detection question instead.
-  const truncated = await surveyBytes(module.slice(0, module.indexOf('export const load') + 'export const'.length), 'truncated.js');
+  const truncated = await assayBytes(module.slice(0, module.indexOf('export const load') + 'export const'.length), 'truncated.js');
   is(truncated.language === 'js', 'truncated module: still read as js', truncated.language);
   is(truncated.complete === false, 'truncated module: the report says it is not complete');
   is(truncated.parseError?.line === 5, 'truncated module: the fault lands on the line that was cut', String(truncated.parseError?.line));
@@ -452,7 +452,7 @@ console.log('unnamed modules and parse errors');
 
   // A plain script has no import/export to name it, so the family guess is what has to
   // yield: `select … from` inside a string used to relabel the whole file "looks like sql"
-  // and survey it as text.
+  // and assay it as text.
   const script = [
     '// builds the query the report runs',
     'function queryFor(name) {',
@@ -461,14 +461,14 @@ console.log('unnamed modules and parse errors');
     '}',
     '',
   ].join('\n');
-  const plain = await surveyBytes(script);
+  const plain = await assayBytes(script);
   is(plain.language === 'js', 'plain script with a SQL string: read as js, not sql', plain.language);
   is(plain.looks === undefined, 'plain script with a SQL string: no family is claimed', String(plain.looks));
   is(plain.kinds['js.function'] === 1, 'plain script with a SQL string: the function is classified', JSON.stringify(plain.kinds));
 
   // A script whose only JS marker is a global call still outranks the SQL in its template
   // literal, where the statement sits on its own line and reads like a statement.
-  const logged = await surveyBytes([
+  const logged = await assayBytes([
     'console.log(`',
     '  select id, name from users where active = 1;',
     '`);',
@@ -479,18 +479,18 @@ console.log('unnamed modules and parse errors');
   is(logged.kinds['js.expression'] === 1, 'script whose only marker is console.log: the call is classified', JSON.stringify(logged.kinds));
 
   // And the guess still has to work where it is right: a real statement, nothing of JS.
-  const sql = await surveyBytes('select id, name from users where active = 1;\n');
-  is(sql.language === 'text', 'a genuine SQL statement is still surveyed as text', sql.language);
+  const sql = await assayBytes('select id, name from users where active = 1;\n');
+  is(sql.language === 'text', 'a genuine SQL statement is still assayed as text', sql.language);
   is(sql.looks === 'sql', 'a genuine SQL statement still names its family', String(sql.looks));
 
   // A class declaration is syntax; a selector is punctuation at the start of a line. The
   // stylesheet test reads the shape of the first line (`public class A {`), so it used to
   // claim a one-line Java class as CSS before any family was consulted — while the same
   // class written over two lines was named properly.
-  const java = await surveyBytes('public class A { void f() { } }\n');
+  const java = await assayBytes('public class A { void f() { } }\n');
   is(java.language === 'text', 'one-line Java class: not claimed as css', java.language);
   is(java.looks === 'java', 'one-line Java class: its family is named instead', String(java.looks));
-  is(java.kinds['text.block'] === 1, 'one-line Java class: surveyed as one text block', JSON.stringify(java.kinds));
+  is(java.kinds['text.block'] === 1, 'one-line Java class: assayed as one text block', JSON.stringify(java.kinds));
 
   // A stylesheet is still read as one. `.foo:hover { … }` also reads like YAML, so the
   // content families now sit behind this test rather than in front of it.
@@ -499,7 +499,7 @@ console.log('unnamed modules and parse errors');
     ['a pseudo-class selector that reads like yaml', '.foo:hover { color: blue; }\n', 'css.rule'],
     ['a media query', '@media (min-width: 10px) { a { color: red } }\n', 'css.at-block'],
   ]) {
-    const css = await surveyBytes(sheet);
+    const css = await assayBytes(sheet);
     is(css.language === 'css', `stylesheet with ${label}: still read as css`, css.language);
     is(css.looks === undefined, `stylesheet with ${label}: no other family is claimed`, String(css.looks));
     is(css.kinds[kind] === 1, `stylesheet with ${label}: classified as ${kind}`, JSON.stringify(css.kinds));
@@ -513,23 +513,23 @@ console.log('unnamed modules and parse errors');
     ['console.log without a semicolon', 'console.log("hello")'],
     ['a different console method', 'console.warn("careful");\n'],
   ]) {
-    const call = await surveyBytes(source);
+    const call = await assayBytes(source);
     is(call.language === 'js', `a script whose only marker is ${label}: read as js`, call.language);
     is(call.looks === undefined, `a script whose only marker is ${label}: no family is claimed`, String(call.looks));
     is(call.kinds['js.expression'] === 1, `a script whose only marker is ${label}: the call is classified`, JSON.stringify(call.kinds));
   }
 
   // The name without the call is prose, and has to stay prose.
-  const prose = await surveyBytes('The docs say to call console.log with a string.\n');
+  const prose = await assayBytes('The docs say to call console.log with a string.\n');
   is(prose.language === 'text', 'a sentence naming console.log is not read as js', prose.language);
-  is(prose.kinds['text.block'] === 1, 'a sentence naming console.log: surveyed as one text block', JSON.stringify(prose.kinds));
+  is(prose.kinds['text.block'] === 1, 'a sentence naming console.log: assayed as one text block', JSON.stringify(prose.kinds));
 }
 
 console.log('plan contract');
 {
-  const report = await survey('appeal.rtf');
+  const report = await assay('appeal.rtf');
   const plan = buildPlan(report, 'rtf.paragraph', { taxonomy });
-  is(plan.schema === 'survey.plan/1', 'plan: schema named');
+  is(plan.schema === 'assay.plan/1', 'plan: schema named');
   is(plan.selected?.units === 5, 'plan: five paragraphs selected', String(plan.selected?.units));
   // `sha` is the plan's content fingerprint: 16 hex characters, same shape as a report
   // hash. It identifies a plan, it is not a cryptographic digest of the file.
@@ -545,7 +545,7 @@ console.log('plan contract');
   is(buildPlan(report, 'nonexistent.kind', { taxonomy }).selection.unknown.includes('nonexistent.kind'), 'plan: unknown kinds are reported, not silently dropped');
 
   // A unit knows its page, so a caller can refuse text from a page OCR was unsure about.
-  const pdf = await survey('twocol.pdf');
+  const pdf = await assay('twocol.pdf');
   const pdfUnits = extractUnits(pdf, { taxonomy });
   is(pdfUnits.units.every((unit) => unit.page === 1), 'extract: every unit names its page', JSON.stringify(pdfUnits.units.map((unit) => unit.page)));
 }
@@ -556,7 +556,7 @@ console.log('plan contract');
 // and it travels with the unit into extraction together with the units that contain it.
 console.log('pass 2: domains, and what extraction is handed');
 {
-  const bytesOf = (source, name) => surveyAny(new TextEncoder().encode(source), { name, taxonomy, grammar: {} });
+  const bytesOf = (source, name) => assayAny(new TextEncoder().encode(source), { name, taxonomy, grammar: {} });
 
   const HTML = `<!doctype html>
 <html><head><title>Petition</title></head>
@@ -674,7 +674,7 @@ console.log('authorities');
       : reply({ status: 'ok', layer: 'curated', id: 'what-is-the-case-number', source: 'admin_curated', verified: false, provisional: true, eitl: null, meta: {}, answer: 'move: diagnose' })),
     ARA: fakeAra(() => reply({ id: 'd-1', move: 'diagnose', domain: 'case', target: null, cost: 0, notes: 'read the filing' })),
     TRUTH_KEY: 'test-key',
-  }, 'what is the case number?', { material: 'Case number 4471', evidence: { source: 'survey', name: 'filing.txt', planSha: 'abc123', inputHash: 'h1' } });
+  }, 'what is the case number?', { material: 'Case number 4471', evidence: { source: 'assay', name: 'filing.txt', planSha: 'abc123', inputHash: 'h1' } });
   is(decided.via === 'ara' && decided.decided?.move === 'diagnose', 'authorities: a miss is decided by ARA', JSON.stringify(decided.decided));
   is(decided.layer === 'curated' && decided.provisional === true && decided.verified === false, 'authorities: the layer is the one the ledger granted, not one invented here', JSON.stringify([decided.layer, decided.provisional, decided.verified]));
   const ask = calls.find((call) => call.kind === 'ara');
@@ -682,9 +682,9 @@ console.log('authorities');
   const write = calls.find((call) => call.kind === 'truth' && call.url.includes('/provisional/update'));
   is(write?.key === 'test-key', 'authorities: the nomination carries the ledger key');
   is(write?.body?.meta?.qc_passed === false, 'authorities: a nomination is not signed as checked', JSON.stringify(write?.body?.meta?.qc_passed));
-  is(write?.body?.meta?.citations?.[0] === 'survey:filing.txt@abc123#h1', 'authorities: the entry cites the specimen it came from', String(write?.body?.meta?.citations?.[0]));
+  is(write?.body?.meta?.citations?.[0] === 'assay:filing.txt@abc123#h1', 'authorities: the entry cites the specimen it came from', String(write?.body?.meta?.citations?.[0]));
 
-  // Without the key the survey is read-only: ARA still decides, nothing is written, and the
+  // Without the key the assay is read-only: ARA still decides, nothing is written, and the
   // answer says it is held nowhere instead of borrowing the ledger's name.
   calls.length = 0;
   const readOnly = await answerFor({
@@ -735,7 +735,7 @@ console.log('authorities');
     TRUTH: fakeTruth(() => reply(miss)),
     ARA: fakeAra(() => reply({ id: 'd-9', move: 'answer', domain: 'case', cost: 0 })),
     LEDGER: ledger,
-  }, 'what is the case number?', { material: 'Case number 4471', evidence: { source: 'survey', name: 'filing.txt', planSha: 'abc123', inputHash: 'h1' } });
+  }, 'what is the case number?', { material: 'Case number 4471', evidence: { source: 'assay', name: 'filing.txt', planSha: 'abc123', inputHash: 'h1' } });
   const decisionInsert = sql.find((call) => /INSERT INTO ara_decisions/.test(call.statement));
   const memoryInsert = sql.find((call) => /INSERT INTO pulse_memories/.test(call.statement));
   is(!!decisionInsert && decisionInsert.args.includes('what is the case number?'), 'd1: the decision lands in ara_decisions', JSON.stringify(decisionInsert && decisionInsert.args.slice(0, 3)));
@@ -750,7 +750,7 @@ console.log('authorities');
     TRUTH: fakeTruth(() => reply(miss)),
     ARA: fakeAra(() => reply({ id: String(Math.floor(Math.random() * 100000)), move: 'answer', domain: 'case', cost: 0 })),
     LEDGER: countingLedger,
-  }, 'what is the case number?', { material: 'Case number 4471', evidence: { source: 'survey', name: 'filing.txt', planSha: 'abc123' } });
+  }, 'what is the case number?', { material: 'Case number 4471', evidence: { source: 'assay', name: 'filing.txt', planSha: 'abc123' } });
   await askTwice();
   await askTwice();
   const keys = decisionRows.filter((call) => /INSERT INTO ara_decisions/.test(call.statement)).map((call) => call.args[0]);
@@ -800,13 +800,13 @@ console.log('authorities');
     ARA: fakeAra(() => reply({ id: 'd-7', move: 'question', domain: 'case', clarify: 'which order?', cost: 0 })),
     TRNV: fakeTrnv(() => reply({ ok: true, card: { question: 'who signs the order?', answer: 'Judge Alvarez signs the continued-date orders.', options: [], decisionId: 501 }, move: 'answer' })),
     TRUTH_KEY: 'test-key',
-  }, 'who signs the order?', { material: 'Judge Alvarez signs continued-date orders.', evidence: { source: 'survey', name: 'notice.txt', planSha: 'b07f107d', inputHash: 'h1' } });
+  }, 'who signs the order?', { material: 'Judge Alvarez signs continued-date orders.', evidence: { source: 'assay', name: 'notice.txt', planSha: 'b07f107d', inputHash: 'h1' } });
   const handed = calls.find((call) => call.kind === 'trnv');
   is(handed?.url.endsWith('/api/ask') && handed?.body?.text === 'who signs the order?', 'teach: a generating question is handed to the communicator', JSON.stringify(handed?.body));
   is(/which order\?/.test(String(handed?.body?.context)), 'teach: what she asked is handed over with it', String(handed?.body?.context));
   const taughtWrite = calls.find((call) => call.kind === 'truth' && call.url.includes('/provisional/update'));
   is(taughtWrite?.body?.answer === 'Judge Alvarez signs the continued-date orders.', 'teach: the taught words are the answer, not a decision line', String(taughtWrite?.body?.answer));
-  is(taughtWrite?.body?.meta?.qc_passed === false && taughtWrite?.body?.meta?.citations?.[0] === 'survey:notice.txt@b07f107d#h1', 'teach: the write carries the specimen stamp and no verification', JSON.stringify(taughtWrite?.body?.meta?.citations));
+  is(taughtWrite?.body?.meta?.qc_passed === false && taughtWrite?.body?.meta?.citations?.[0] === 'assay:notice.txt@b07f107d#h1', 'teach: the write carries the specimen stamp and no verification', JSON.stringify(taughtWrite?.body?.meta?.citations));
   is(taughtWrite?.body?.meta?.taught_by === 'trnv' && taughtWrite?.body?.meta?.citations?.includes('trnv:501'), 'teach: the entry says who taught it and which card', JSON.stringify(taughtWrite?.body?.meta));
   is(taughtWrite?.body?.meta?.promotion === 'operator (justice)' && taughtWrite?.body?.meta?.promotes_via === 'JUSTICE (ARA)', 'teach: promotion waits on the operator, through JUSTICE', JSON.stringify([taughtWrite?.body?.meta?.promotion, taughtWrite?.body?.meta?.promotes_via]));
   is(!calls.some((call) => /promote|master/i.test(call.url)), 'teach: nothing is promoted from here');
@@ -818,7 +818,7 @@ console.log('authorities');
   const noTrnv = await answerFor({
     TRUTH: fakeTruth(blurts),
     ARA: fakeAra(() => reply({ id: 'd-9', move: 'question', domain: 'case', cost: 0 })),
-  }, 'who signs the order?', { material: 'x', evidence: { source: 'survey', name: 'notice.txt', planSha: 'p' } });
+  }, 'who signs the order?', { material: 'x', evidence: { source: 'assay', name: 'notice.txt', planSha: 'p' } });
   is(noTrnv.teaching?.trnv?.reason === 'trnv_unbound' && noTrnv.via === 'ara', 'teach: an unbound communicator is reported, not invented around', JSON.stringify(noTrnv.teaching));
 
   // A move that is not a question is not an enquiry, so nothing goes out.
@@ -838,7 +838,7 @@ console.log('authorities');
     ARA: fakeAra(() => reply({ id: 'd-11', move: 'question', domain: 'case', cost: 0 })),
     TRNV: fakeTrnv(() => reply({ ok: true, card: { question: 'who signs it?', answer: 'What does he want done?', options: ['show what is recorded', 'say more'] }, move: 'answer' })),
     TRUTH_KEY: 'test-key',
-  }, 'who signs the order?', { material: 'x', evidence: { source: 'survey', name: 'notice.txt', planSha: 'p' } });
+  }, 'who signs the order?', { material: 'x', evidence: { source: 'assay', name: 'notice.txt', planSha: 'p' } });
   is(askedBack.teaching?.trnv?.reason === 'trnv_asked_back' && askedBack.teaching?.trnv?.prompt === 'What does he want done?', 'teach: a card that asks him back is not an answer', JSON.stringify(askedBack.teaching));
   is(!calls.some((call) => call.kind === 'truth' && call.url.includes('/provisional/update')) && askedBack.card.authority.delta === 'generating', 'teach: nothing is written from a question back, and the card keeps her decision', JSON.stringify(askedBack.card));
 }

@@ -18,7 +18,7 @@ WEAVE, RIPPLE and DIFF now exist here, under foundry/src/:
 
 Verified by foundry/scripts/checkdiffops.mjs (run `npm run test:diffops`), including replay
 digest equality and one-step-removal irredundance. /api/diff carries the result beside the flat
-survey.diff/2 fields, so existing callers are unaffected.
+assay.diff/2 fields, so existing callers are unaffected.
 
 What this means for the disc: the core reads spans and digests, not text. Connecting audio needs
 a reader that emits one claim per take or region with frame offsets and a PCM digest, and nothing
@@ -574,7 +574,7 @@ That proves arrival at the represented state. It does not prove that the state w
 
 Lateral alternatives are independently valid states. Two participants may hold different states, and the difference between them is information. A branch is not an error to be ranked away. It can be verified on its own terms and compared with another state.
 
-11. Schema development and the survey
+11. Schema development and the assay
 
 11.1 WEAVE's two passes
 
@@ -588,7 +588,7 @@ The results inform subsequent extraction. This creates a feedback process:
 
 1. The deterministic pass improves the extraction inputs.
 2. Extraction and model outputs expose what the current schema could not represent.
-3. The survey makes those gaps visible.
+3. The assay makes those gaps visible.
 4. The next schema version can be developed using both structural findings and downstream observations.
 
 11.2 Schema versioning
@@ -605,13 +605,13 @@ Models may propose schema improvements.
 
 Deterministic validation and explicit versioning govern the acceptance of those proposals. The instrument must not grade itself against an unrecorded moving standard.
 
-11.4 Survey responsibility
+11.4 Assay responsibility
 
-The survey is the instrument that exercises schema development.
+The assay is the instrument that exercises schema development.
 
 It allows material to be submitted, the second-pass examination to be configured, and the resulting taxonomy and schema limitations to be inspected.
 
-The survey is not the state engine. It tunes the engine's inputs and exposes what the current schema cannot represent.
+The assay is not the state engine. It tunes the engine's inputs and exposes what the current schema cannot represent.
 
 Model metrics measure whether improved inputs actually produce better downstream results at lower cost. That outcome remains to be established by measurement.
 

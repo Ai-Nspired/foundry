@@ -6,7 +6,7 @@
 // field instructions, headers) are skipped as whole groups, which is the same thing a
 // reader does with them.
 
-import { survey } from './survey.js';
+import { assay } from './assay.js';
 import { parseText } from './lex-text.js';
 import { retag } from './tree.js';
 import { decodeBytes } from './encoding.js';
@@ -229,14 +229,14 @@ export function extractRtf(input) {
   return { text: clean ? clean + '\n' : '', codepage, controlWords, codepageName: CODEPAGE[codepage] ?? 'windows-1252' };
 }
 
-export async function surveyRtf(data, { path = '', taxonomy, grammar } = {}) {
+export async function assayRtf(data, { path = '', taxonomy, grammar } = {}) {
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
   const extracted = extractRtf(data);
   const text = extracted.text;
   const blocks = parseText(text).nodes;
 
   const hints = blocks.map(() => ({ kind: 'rtf.paragraph', group: 'content' }));
-  const report = survey(text, { language: 'text', path, taxonomy, grammar, hints });
+  const report = assay(text, { language: 'text', path, taxonomy, grammar, hints });
 
   report.language = 'rtf';
   report.rtf = {

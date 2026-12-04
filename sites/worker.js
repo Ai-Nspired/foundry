@@ -10,11 +10,11 @@
 //
 // DIFF does not judge the destination (§4.1, §4.8), so nothing here ranks one.
 //
-// Everything that is not /api/* is handed to the static assets, which is the survey page
+// Everything that is not /api/* is handed to the static assets, which is the assay page
 // itself — the same engine, running in the browser, no server in the loop (§11.4).
 //
 // The input is a snapshot, a report, or a bare claim array, because that is the seam a disc
-// reader meets: it has claims in frames and needs no survey to hand them over (§8.4).
+// reader meets: it has claims in frames and needs no assay to hand them over (§8.4).
 //
 // It imports `lib/diffops` — the one core. The `foundry/src` copy these imports used to name
 // was deleted in 008931a, which left this entry point unbuildable; there is no second engine.

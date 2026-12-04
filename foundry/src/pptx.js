@@ -1,7 +1,7 @@
 // PowerPoint (.pptx): a ZIP of slide XML. A paragraph is the unit, as in a Word document;
 // the slide is the container the tree pass groups them under.
 
-import { survey } from './survey.js';
+import { assay } from './assay.js';
 import { parseText } from './lex-text.js';
 import { readZip } from './unzip.js';
 import { buildTree, retag } from './tree.js';
@@ -85,13 +85,13 @@ function paragraphAt(paragraphs, offset) {
   return null;
 }
 
-export async function surveyPptx(data, { path = '', taxonomy, grammar } = {}) {
+export async function assayPptx(data, { path = '', taxonomy, grammar } = {}) {
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
   const { text, slides, paragraphs } = await extractPptx(data);
 
   const hints = parseText(text).nodes.map((node) => kindOf(paragraphAt(paragraphs, node.start)));
 
-  const report = survey(text, { language: 'text', path, taxonomy, grammar, hints });
+  const report = assay(text, { language: 'text', path, taxonomy, grammar, hints });
 
   report.language = 'pptx';
   report.pptx = {

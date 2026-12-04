@@ -1,7 +1,7 @@
 # Fixtures
 
 Every file here exists so CI can prove one thing the tool claims: that it reads that
-format and rebuilds it from its own ranges. `scripts/check-fixtures.mjs` surveys each one
+format and rebuilds it from its own ranges. `scripts/check-fixtures.mjs` assays each one
 and asserts the facts below, so a change in any reader has to keep them true.
 
 | file | what it proves | expected |

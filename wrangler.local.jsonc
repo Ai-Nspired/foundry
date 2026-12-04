@@ -22,10 +22,6 @@
     { "binding": "LEDGER", "database_name": "diff-ledger", "database_id": "ba4df7d9-5255-4bf5-9b26-4aa358cfca95" }
   ],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "r2-explorer-bucket" }],
-  "queues": {
-    "producers": [{ "binding": "JOBS", "queue": "survey-jobs" }],
-    "consumers": [{ "queue": "survey-jobs", "max_batch_size": 5, "max_retries": 3 }]
-  },
   "durable_objects": {
     "bindings": [{ "name": "LIMITER", "class_name": "RateLimiter" }]
   },

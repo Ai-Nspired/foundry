@@ -32,7 +32,7 @@
     { "binding": "MEMORIA", "id": "4a9bfbffb4d440cba86badc508e2045a" }
   ],
   // Inbox for files that should not wait inside a request, and the queue that carries
-  // the work. The bucket also holds the answers, as <key>.survey.json beside the input.
+  // the work. The bucket also holds the answers, as <key>.assay.json beside the input.
   // The ledger, one table per authority: what ARA decided, and what Pulse's context gained.
   // Same database diff writes; the tables are created by foundry/migrations.
   "d1_databases": [
@@ -40,12 +40,12 @@
   ],
   // Her own bucket, not diff's: inputs and answers land here and nowhere else, so neither
   // Worker reads or writes the other's objects. No event-notification rule is attached,
-  // because the only consumer of survey-jobs is diff and a rule here would hand foundry's
-  // PDFs to it.
+  // because the account's queue has one consumer — diff — and a rule here would hand
+  // foundry's PDFs to it.
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "foundry" }],
-  // No queue binding of any kind. survey-jobs belongs to diff, which is both its producer
-  // and its only consumer, and reaching into it from here is what made a deploy fail with
-  // code 11004. foundry parses her own uploads: the bytes land in the bucket below and the
+  // No queue binding of any kind. The account's queue belongs to diff, which is both its
+  // producer and its only consumer, and reaching into it from here is what made a deploy
+  // fail with code 11004. foundry parses her own uploads: the bytes land in the bucket below and the
   // parse runs on this Worker after the response (ctx.waitUntil), so no other Worker sits
   // in the path.
   // One object per caller address, holding two counters. The class is exported by
@@ -60,7 +60,7 @@
     // auto-trailing-slash is the default; named here because /foundry/ resolving to
     // foundry/index.html depends on it.
     "html_handling": "auto-trailing-slash",
-    // "/" is named too: the bare root answers with a redirect to the survey page, so it
+    // "/" is named too: the bare root answers with a redirect to the assay page, so it
     // has to reach the script. Every other asset still skips the Worker entirely.
     "run_worker_first": ["/api/*", "/"]
   }

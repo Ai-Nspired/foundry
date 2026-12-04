@@ -3,11 +3,11 @@
 // pasted table uses — one row, one range, one place to cite.
 //
 // Numbers are written as the stored number, which means a date shows as its serial value.
-// The survey is counting rows, not deciding what a cell means; the alternative is a
+// The assay is counting rows, not deciding what a cell means; the alternative is a
 // date-format table the size of a small library, and that belongs to extraction.
 
 import { readCfb, isCfb } from './cfb.js';
-import { survey } from './survey.js';
+import { assay } from './assay.js';
 
 export function looksLikeXls(bytes, name = '') {
   if (!isCfb(bytes)) return false;
@@ -313,11 +313,11 @@ function sheetOf(sheets, offset) {
   return sheets.length ? sheets[sheets.length - 1].index : null;
 }
 
-export async function surveyXls(data, { path = '', taxonomy, grammar } = {}) {
+export async function assayXls(data, { path = '', taxonomy, grammar } = {}) {
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
   const { text, sheets } = extractXls(data);
 
-  const report = survey(text, { language: 'csv', alias: 'xls', path, taxonomy, grammar });
+  const report = assay(text, { language: 'csv', alias: 'xls', path, taxonomy, grammar });
 
   report.xls = {
     fileBytes,

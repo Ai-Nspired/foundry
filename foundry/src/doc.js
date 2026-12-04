@@ -5,10 +5,10 @@
 //
 // This understands the Word 97 binary format (nFib 101+) and falls back to the Word 6/95
 // layout when no piece table is present. It does not read formatting, comments or
-// footnotes: the survey counts what a reader would read, and says so.
+// footnotes: the assay counts what a reader would read, and says so.
 
 import { readCfb, isCfb } from './cfb.js';
-import { survey } from './survey.js';
+import { assay } from './assay.js';
 import { parseText } from './lex-text.js';
 import { retag } from './tree.js';
 import { decodeBytes } from './encoding.js';
@@ -176,7 +176,7 @@ function normalize(raw) {
     .trim() + '\n';
 }
 
-export async function surveyDoc(data, { path = '', taxonomy, grammar } = {}) {
+export async function assayDoc(data, { path = '', taxonomy, grammar } = {}) {
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
   const cfb = readCfb(data);
   const word = cfb.read('WordDocument');
@@ -188,7 +188,7 @@ export async function surveyDoc(data, { path = '', taxonomy, grammar } = {}) {
   const paragraphs = blocks.length;
 
   const hints = blocks.map(() => ({ kind: 'doc.paragraph', group: 'content' }));
-  const report = survey(text, { language: 'text', path, taxonomy, grammar, hints });
+  const report = assay(text, { language: 'text', path, taxonomy, grammar, hints });
 
   report.language = 'doc';
   report.doc = {

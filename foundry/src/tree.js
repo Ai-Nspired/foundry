@@ -117,7 +117,7 @@ function nestRecords(nodes, records, cellCountOf) {
   parent.children = nodes.length - 1;
 }
 
-// A shape extracted into text (pdf, docx, pptx) is surveyed as text first, so its records
+// A shape extracted into text (pdf, docx, pptx) is assayed as text first, so its records
 // start out labelled 'block'. This relabels them once the real unit is known.
 export function retag(report, language) {
   const unit = unitOf(language);

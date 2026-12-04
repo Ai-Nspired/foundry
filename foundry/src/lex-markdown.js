@@ -1,4 +1,4 @@
-// Markdown: ATX headings and fenced code, which is all a survey needs. Fences are
+// Markdown: ATX headings and fenced code, which is all a assay needs. Fences are
 // tracked first so a "#" inside a code block cannot be mistaken for a heading.
 
 import { splitLines } from './lex-text.js';
