@@ -227,6 +227,10 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
+    // The page names the route "cast"; the handler below keeps the name it has always
+    // answered to, so both paths reach one handler and neither can drift from the other.
+    if (url.pathname === '/api/cast') url.pathname = '/api/survey';
+
     // The bare root is this Worker's page, not the code-blox playground that happens to
     // sit at index.html in the same static build. It has to send the caller to
     // /foundry/ rather than serve that page's bytes from here, because the survey page

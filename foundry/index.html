@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Survey — pre-determination before extraction</title>
+<title>Foundry — cast, then extract</title>
 <style>
   * { box-sizing: border-box; }
   :root {
@@ -149,14 +149,49 @@
   .selbar label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
   .picks { max-height: 320px; overflow: auto; }
   details pre.plan { max-height: 300px; overflow: auto; }
+
+  /* ---------- three columns: rail, structure, source ---------- */
+  .grid.grid3 { grid-template-columns: 340px minmax(0, 1fr) 420px; }
+  @media (max-width: 1380px) { .grid.grid3 { grid-template-columns: 340px minmax(0, 1fr); } .srcpanel { display: none; } }
+  body { padding-bottom: 66px; }
+  .srccard { display: flex; flex-direction: column; min-height: 0; position: sticky; top: 16px; }
+  #srcOut { overflow: auto; max-height: calc(100vh - 150px); padding: 8px 0; }
+  .srcline { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; padding: 0 14px; font-size: 11px; line-height: 1.65; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .srcline b { color: var(--faint); font-weight: 400; text-align: right; user-select: none; font-variant-numeric: tabular-nums; }
+  .srcline.hit { background: rgba(255, 107, 53, 0.10); box-shadow: inset 2px 0 0 var(--signal); color: var(--text); }
+  .srcline.hit b { color: var(--signal); }
+  .sect h3 .g { display: inline-flex; align-items: center; gap: 6px; }
+  .sectg { display: inline-block; width: 56px; height: 3px; border-radius: 9px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .sectg i { display: block; height: 100%; background: var(--pass); }
+  tr.hit-row { cursor: pointer; }
+  tr.hit-row:hover td { background: var(--panel-2); }
+
+  /* ---------- two casts, one answer ---------- */
+  .diffgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .diffgrid label { display: flex; flex-direction: column; gap: 5px; font-size: 9.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--faint); }
+  .diffgrid select { width: 100%; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-family: inherit; font-size: 11px; padding: 7px 8px; }
+  .diffstrip { display: flex; gap: 2px; height: 26px; margin: 12px 0 10px; }
+  .diffstrip i { display: block; height: 100%; border-radius: 3px; background: var(--pass); }
+  .diffstrip i.r { background: var(--signal); } .diffstrip i.w { background: var(--warn); }
+  .diffstrip i.n { background: var(--fail); } .diffstrip i.u { background: rgba(255,255,255,.14); }
+  .diffrow { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.045); font-size: 11.5px; }
+  .dotk { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 8px; background: var(--pass); vertical-align: middle; }
+  .dotk.r { background: var(--signal); } .dotk.w { background: var(--warn); } .dotk.n { background: var(--fail); }
+
+  /* ---------- selection, always visible ---------- */
+  .stickybar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 11px 22px; background: rgba(10,10,11,.95); border-top: 1px solid var(--line-strong); backdrop-filter: blur(8px); font-size: 11.5px; }
+  .stickybar.hide { display: none; }
+  .stickybar .sb-l { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .stickybar small { color: var(--faint); font-size: 10px; }
+  .stickybar button { flex: none; }
 </style>
 </head>
 <body>
 <div class="shell">
   <header>
     <div class="mark">
-      <h1>Survey</h1>
-      <span class="ver">v0.5</span>
+      <h1>Foundry</h1>
+      <span class="ver">cast 0.5</span>
     </div>
     <p>Pre-determination, before extraction and before any decision: parse, walk, classify, measure. Compute only — no model, no network, same input, same report. Upload a file to see what the machine can currently name, and what it cannot.</p>
     <div class="legend">
@@ -166,7 +201,7 @@
     </div>
   </header>
 
-  <div class="grid">
+  <div class="grid grid3">
     <div class="col">
       <section class="panel">
         <div class="panel-h"><h2>specimens</h2><span class="count" id="count">0</span></div>
@@ -182,7 +217,6 @@
             <button class="ghost" data-sample="../code-blox-js.html">code-blox-js.html</button>
             <button class="ghost" data-sample="../code-blox.html">code-blox.html</button>
             <button class="ghost" data-sample="../index.html">index.html</button>
-            <button class="ghost" data-sample="./src/survey.js">survey.js</button>
           </div>
         </div>
         <ul class="specimens" id="list"></ul>
@@ -205,23 +239,53 @@
         <div class="panel-h"><h2>paste</h2></div>
         <div class="panel-b">
           <textarea id="paste" spellcheck="false" placeholder="…or paste source here" style="width:100%;min-height:110px;resize:vertical;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;color:var(--text);font-family:inherit;font-size:11.5px;padding:10px;"></textarea>
-          <div class="samples"><button class="ghost" id="surveyPaste">survey pasted</button></div>
+          <div class="samples"><button class="ghost" id="surveyPaste">cast pasted</button></div>
         </div>
       </section>
     </div>
 
     <div class="col">
       <section class="panel">
-        <div class="panel-h"><h2>report</h2><span class="count" id="pathLabel">—</span></div>
+        <div class="panel-h"><h2>cast</h2><span class="count" id="pathLabel">—</span></div>
         <div id="out"><p class="empty">No specimen selected. The report appears here.</p></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-h"><h2>two casts, one answer</h2><span class="count" id="diffLabel">—</span></div>
+        <div class="panel-b">
+          <div class="diffgrid">
+            <label>base<select id="diffA"></select></label>
+            <label>candidate<select id="diffB"></select></label>
+          </div>
+          <div class="samples">
+            <button class="ghost" id="diffRun" type="button">compare</button>
+            <button class="ghost" id="diffSwap" type="button">swap</button>
+          </div>
+          <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="col srcpanel">
+      <section class="panel srccard">
+        <div class="panel-h"><h2>source</h2><span class="count" id="srcLabel">—</span></div>
+        <div id="srcOut"><p class="empty">Pick a specimen, then click a unit to see where it sits.</p></div>
       </section>
     </div>
   </div>
 
+  <div class="stickybar hide" id="sticky">
+    <div class="sb-l"><span id="stickyText">no selection</span><small id="stickySub">—</small></div>
+    <div class="samples" style="margin:0">
+      <button class="ghost" id="stickyCopy" type="button">copy selection json</button>
+      <button class="ghost" id="stickyRun" type="button">extract</button>
+    </div>
+  </div>
+
   <div class="foot">
-    <span>survey 0.5 · taxonomy <span id="taxver">—</span></span>
+    <span>foundry · cast 0.5 · taxonomy <span id="taxver">—</span></span>
     <span>parser: acorn 8.14.0 (vendored)</span>
-    <span>api: POST /api/survey</span>
+    <span>api: POST /api/cast</span>
     <span>nothing leaves this page</span>
   </div>
 </div>
@@ -279,7 +343,10 @@ fileInput.addEventListener('change', async () => {
 $('surveyPaste').addEventListener('click', async () => {
   const text = $('paste').value;
   if (!text.trim()) return;
-  await add('pasted', text);
+  // Two pastes are two specimens, so the name has to tell them apart in the compare
+  // selects — "pasted" twice is one entry the reader cannot choose between.
+  const next = specimens.filter((s) => String(s.name).startsWith('pasted')).length + 1;
+  await add(`pasted ${next} · ${text.trim().length} chars`, text);
 });
 
 for (const btn of document.querySelectorAll('[data-sample]')) {
@@ -442,7 +509,7 @@ function render() {
       ${r.tokens != null ? `<pre>tokens seen before the failure: ${num(r.tokens)}</pre>` : ''}
     </div></div>`);
   } else if (r.error) {
-    parts.push(`<div class="sect"><div class="callout fail"><strong>survey threw</strong>${esc(r.error)}</div></div>`);
+    parts.push(`<div class="sect"><div class="callout fail"><strong>cast threw</strong>${esc(r.error)}</div></div>`);
   }
 
   if (r.pdf) {
@@ -617,7 +684,12 @@ function render() {
 
   out.innerHTML = parts.join('');
   lastReport = r;
+  updateDiffSelects();
   paintSelection();
+  // After the selection table is in the page, not before: those rows are what the source
+  // pane is clicked through.
+  wireSourceRows();
+  renderSource();
 
   // OCR is opt-in and on this device: Tesseract runs in the tab, reads only the pages the
   // gate isolated, and the file is never uploaded.
@@ -708,7 +780,7 @@ function paintSelection() {
     return `<label><input type="checkbox" data-token="${esc(group)}" ${on ? 'checked' : ''}${on && on < all ? ' data-partial="1"' : ''}> ${esc(group)}</label>`;
   }).join('');
 
-  const unitRows = (r.records ?? []).map((unit) => `<tr>
+  const unitRows = (r.records ?? []).map((unit) => `<tr class="hit-row" data-unit="${unit.index}">
       <td class="sel"><input type="checkbox" data-token="#${unit.index}" ${picked.has(unit.index) ? 'checked' : ''}></td>
       <td class="n">${unit.index}</td>
       <td class="kind">${esc(unit.kind ?? '—')}</td>
@@ -745,7 +817,7 @@ function paintSelection() {
     `${select ? `&select=${encodeURIComponent(select)}` : ''}` +
     `${request.question.trim() ? `&question=${encodeURIComponent(request.question.trim())}` : ''}` +
     `&maxChars=${request.maxChars}&text=1`;
-  const shapes = plan.units.slice(0, shapeCap).map((unit) => `<tr>
+  const shapes = plan.units.slice(0, shapeCap).map((unit) => `<tr class="hit-row" data-unit="${unit.index}">
       <td class="n">#${num(unit.index)}</td>
       <td class="kind">${esc(unit.name ?? unit.kind ?? '—')}</td>
       <td class="n">${esc(unit.kind ?? '—')}</td>
@@ -773,7 +845,7 @@ function paintSelection() {
     <table><tr><th></th><th>kind</th><th>group</th><th>picked</th><th>bytes</th><th></th></tr>${kindRows}</table>
     <details open><summary>request — what a caller would send — ${num(plan.selected.units)} unit(s)</summary>
       <pre class="plan">POST <span id="reqUrl">${esc(requestUrl())}</span>
-⟨the bytes the survey read — ${num(s.report.bytes ?? 0)} B⟩</pre>
+⟨the bytes the cast read — ${num(s.report.bytes ?? 0)} B⟩</pre>
       <table>
         <tr><th>field</th><th>value</th><th>carried</th></tr>
         <tr><td class="kind">select</td><td class="h">${select ? esc(select) : '(everything)'}</td><td class="n">${num(plan.selected.units)} unit(s) · ${num(plan.selected.bytes)} B</td></tr>
@@ -878,7 +950,7 @@ function paintSelection() {
     if (!built.supported) {
       target.hidden = false;
       target.className = 'callout warn';
-      target.innerHTML = `<strong>not rebuildable</strong>${esc(built.reason)} — the original bytes are the archive, not the survey.`;
+      target.innerHTML = `<strong>not rebuildable</strong>${esc(built.reason)} — the original bytes are the archive, not the cast.`;
       return;
     }
 
@@ -899,6 +971,7 @@ function paintSelection() {
 
   const records = box.querySelector('#selRecords');
   if (records) records.addEventListener('toggle', () => { s.selOpen = records.open; });
+  updateSticky();
 }
 
 async function copyText(value) {
@@ -913,6 +986,206 @@ async function copyText(value) {
     area.remove();
   }
 }
+
+/* ---------------------------------------------------------------- source */
+
+// A unit is a range, so the pane beside the structure can show the exact lines that range
+// covers. The bytes are already here: nothing is fetched to paint this, and nothing is
+// inferred from the report.
+function sourceText(s) {
+  if (!s) return '';
+  if (typeof s.text === 'string' && s.text) return s.text;
+  if (s.buffer) {
+    try {
+      return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(s.buffer));
+    } catch {
+      return '';
+    }
+  }
+  return '';
+}
+
+function renderSource(index) {
+  const s = specimens[selected];
+  const box = $('srcOut');
+  const label = $('srcLabel');
+  if (!box) return;
+  if (!s) {
+    box.innerHTML = '<p class="empty">No specimen selected.</p>';
+    if (label) label.textContent = '—';
+    return;
+  }
+  const text = sourceText(s);
+  if (!text) {
+    box.innerHTML = '<p class="empty">this format keeps its text out of the tab — the ranges are still exact, and extract reads them on the server.</p>';
+    if (label) label.textContent = 'ranges only';
+    return;
+  }
+  const records = s.report?.records ?? [];
+  const hit = index != null ? records.find((rec) => rec.index === index) ?? null : null;
+  const lines = text.split('\n');
+  const cap = 6000;
+  const html = [];
+  let offset = 0;
+  for (let i = 0; i < Math.min(lines.length, cap); i += 1) {
+    const line = lines[i];
+    const start = offset;
+    const end = offset + line.length;
+    offset = end + 1;
+    const on = hit ? start <= hit.end && end >= hit.start : false;
+    html.push(`<div class="srcline${on ? ' hit' : ''}"><b>${i + 1}</b><span>${esc(line) || ' '}</span></div>`);
+  }
+  if (lines.length > cap) html.push(`<div class="srcline"><b>…</b><span>${num(lines.length - cap)} more line(s)</span></div>`);
+  box.innerHTML = html.join('');
+  if (label) label.textContent = hit ? `${hit.kind ?? 'unit'} · ${num(hit.start)}–${num(hit.end)}` : `${num(text.length)} chars`;
+  if (hit) box.querySelector('.srcline.hit')?.scrollIntoView({ block: 'center' });
+}
+
+// Every row that names a unit becomes a way into the source, which is the whole point of
+// having the two side by side.
+function wireSourceRows() {
+  for (const row of out.querySelectorAll('[data-unit]')) {
+    row.addEventListener('click', (event) => {
+      if (event.target.closest('input, button, select')) return;
+      renderSource(Number(row.dataset.unit));
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ diff */
+
+// Two casts, one answer: the same diffops the API runs, called on text the tab already
+// holds. The strip is the step list in order, so its width is the step's own span.
+function updateDiffSelects() {
+  for (const id of ['diffA', 'diffB']) {
+    const select = $(id);
+    if (!select) continue;
+    const keep = select.value;
+    select.innerHTML = specimens
+      .map((s, i) => `<option value="${i}">${esc(s.name ?? `specimen ${i + 1}`)}</option>`)
+      .join('');
+    if (keep && specimens[Number(keep)]) select.value = keep;
+  }
+  const a = $('diffA');
+  const b = $('diffB');
+  if (a && b && specimens.length > 1 && a.value === b.value) b.value = String(specimens.length - 1);
+}
+
+function diffClass(step) {
+  const name = String(step.step ?? '');
+  if (name === 'relocate' || name === 'move') return 'r';
+  if (name === 'insert' || name === 'add') return 'w';
+  if (name === 'remove' || name === 'delete') return 'n';
+  return 'u';
+}
+
+async function runDiff() {
+  const box = $('diffOut');
+  const a = specimens[Number($('diffA')?.value)];
+  const b = specimens[Number($('diffB')?.value)];
+  if (!box) return;
+  if (!a || !b || a === b) {
+    box.innerHTML = '<p class="empty">pick two different specimens.</p>';
+    return;
+  }
+  const textA = sourceText(a);
+  const textB = sourceText(b);
+  if (!textA || !textB) {
+    box.innerHTML = '<div class="callout warn"><strong>no text in the tab</strong>a format that keeps its text server-side cannot be compared here — it can still be compared by key with /api/diff.</div>';
+    return;
+  }
+  if ($('diffLabel')) $('diffLabel').textContent = 'comparing…';
+  try {
+    const response = await fetch('/api/diff', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ a: { text: textA, name: a.name }, b: { text: textB, name: b.name } }),
+    });
+    const body = await response.json();
+    if (!body.ok) {
+      if ($('diffLabel')) $('diffLabel').textContent = 'failed';
+      box.innerHTML = `<div class="callout fail"><strong>compare failed</strong>${esc(body.error ?? body.code ?? 'unknown')}</div>`;
+      return;
+    }
+    paintDiff(body.diff ?? body, a, b);
+  } catch (error) {
+    if ($('diffLabel')) $('diffLabel').textContent = 'failed';
+    box.innerHTML = `<div class="callout fail"><strong>compare failed</strong>${esc(error.message)}</div>`;
+  }
+}
+
+function paintDiff(d, a, b) {
+  const box = $('diffOut');
+  if (!box) return;
+  const counts = d.counts ?? {};
+  const steps = d.steps ?? [];
+  const reproduced = d.proof?.reproduction?.reproduced;
+  const origin = d.origin?.digest;
+  if ($('diffLabel')) $('diffLabel').textContent = `${num(counts.relocated)} relocated · ${num(counts.justifiednnvtn)} justified`;
+
+  const strip = steps.length
+    ? steps.map((step) => {
+      const from = step.to?.start ?? step.start ?? 0;
+      const to = step.to?.end ?? step.end ?? from;
+      const width = Math.max(4, Math.min(200, (to - from) * 3));
+      return `<i class="${diffClass(step)}" style="width:${width}px" title="${esc(String(step.step ?? ''))}"></i>`;
+    }).join('')
+    : '<i class="u" style="width:100%"></i>';
+
+  const rows = steps.slice(0, 40).map((step) => `<div class="diffrow">
+      <span><i class="dotk ${diffClass(step)}"></i>${esc(String(step.step ?? '—'))}${step.within ? ` · under ${esc(step.within)}` : ''}</span>
+      <span class="n">${step.to ? `${num(step.to.start)}–${num(step.to.end)}` : `${num(step.start)}–${num(step.end)}`}</span>
+    </div>`).join('');
+
+  box.innerHTML = `
+    <div class="metrics">
+      <div class="metric"><div class="k">relocated</div><div class="v">${num(counts.relocated)}</div></div>
+      <div class="metric"><div class="k">justified insert</div><div class="v pass">${num(counts.justifiednnvtn)}</div></div>
+      <div class="metric"><div class="k">justified fraction</div><div class="v ${(counts.justifiedfrctn ?? 0) >= 0.5 ? 'pass' : 'warn'}">${counts.justifiedfrctn ?? 0}</div></div>
+      <div class="metric"><div class="k">monotone</div><div class="v ${counts.monotonevdnc ? 'pass' : 'fail'}">${counts.monotonevdnc ? 'true' : 'false'}</div></div>
+    </div>
+    <div class="diffstrip">${strip}</div>
+    <p class="h">${esc(a.name)} → ${esc(b.name)} · ${num(steps.length)} step(s) · replay ${reproduced ? 'reproduces' : 'does not reproduce'}${origin ? ` · digest ${esc(String(origin).slice(0, 22))}` : ''}</p>
+    ${rows}
+    ${steps.length > 40 ? `<p class="h">first 40 of ${num(steps.length)} step(s)</p>` : ''}
+  `;
+}
+
+/* ------------------------------------------------------------- selection bar */
+
+function updateSticky() {
+  const bar = $('sticky');
+  if (!bar) return;
+  const s = specimens[selected];
+  if (!lastPlan || !s) {
+    bar.classList.add('hide');
+    return;
+  }
+  bar.classList.remove('hide');
+  const request = s.request ?? {};
+  $('stickyText').textContent = `${num(lastPlan.selected.units)} of ${num(lastPlan.records.considered)} units · ${num(lastPlan.selected.bytes)} B selected`;
+  $('stickySub').textContent = `/api/extract${request.maxChars ? ` · budget ${num(request.maxChars)} chars` : ''}${request.question ? ` · “${request.question}”` : ' · no question yet'}`;
+}
+
+$('diffRun')?.addEventListener('click', runDiff);
+$('diffSwap')?.addEventListener('click', () => {
+  const a = $('diffA');
+  const b = $('diffB');
+  if (a && b) {
+    const swap = a.value;
+    a.value = b.value;
+    b.value = swap;
+  }
+});
+$('stickyCopy')?.addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  await copyText(JSON.stringify(lastPlan, null, 2));
+  button.textContent = 'copied';
+  setTimeout(() => { button.textContent = 'copy selection json'; }, 1400);
+});
+$('stickyRun')?.addEventListener('click', () => {
+  document.querySelector('#selSect [data-run]')?.click();
+});
 
 /* ------------------------------------------------------------------ inbox */
 
