@@ -2,7 +2,15 @@ NSPIRED — Architecture
 
 Document: "docs/architecture.md"
 Status: Architectural specification and implementation plan
-Implementation status: The architecture described here is not yet implemented in this repository. The repository currently retains its old names: 362 lines across 53 files. There is no "lib/diffops", no WEAVE module, and no RIPPLE module. The reported search "rg -li 'weave|ripple|diffops'" outside "docs/" returns no results.
+Repository: this is foundry — the new DIFF. The specification below was written from TRNV's
+perspective (the variable-speed disc recorder): TRNV is the application that applies DSP to
+"diffops", so §13–§15 rename trnv's own files and stored keys, §16.2–§16.5 describe the disc
+and audio instance, and §17 sequences work in that repository. Those sections name another
+repository. Here, "diffops" is implemented and exercised on documents.
+
+Implementation status: the core is implemented here, under lib/diffops/, and verified by
+foundry/scripts/checkdiffops.mjs. The measured statement below names every module and what it
+does. What is not implemented in this repository is §13–§17, which belongs to TRNV.
 
 Paths identified as current refer to the existing repository. Post-rename paths identify intended targets, not existing files.
 
