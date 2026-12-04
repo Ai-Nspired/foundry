@@ -273,7 +273,7 @@
 
     <div class="col">
       <section class="panel">
-        <div class="panel-h"><h2>cast</h2><button class="ghost" id="castcrdbtn" type="button">copy card</button><span class="count" id="pathLabel">—</span></div>
+        <div class="panel-h"><h2>cast</h2><button class="ghost" id="castcrdbtn" type="button">copy card</button><button class="ghost" id="trnvbtn" type="button">to trnv</button><span class="count" id="pathLabel">—</span></div>
         <div id="out"><p class="empty">No specimen selected. The report appears here.</p></div>
       </section>
 
@@ -305,6 +305,7 @@
             <button class="ghost" id="diffRun" type="button">compare</button>
             <button class="ghost" id="diffSwap" type="button">swap</button>
             <button class="ghost" id="diffcrdbtn" type="button">copy card</button>
+            <button class="ghost" id="trnvdfbtn" type="button">to trnv</button>
           </div>
           <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
         </div>
@@ -1483,6 +1484,63 @@ async function cardcp(button, card) {
 
 $('castcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, cardcst()));
 $('diffcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, carddf()));
+
+/* -------------------------------------------------------------- trnv hook */
+
+// TRNV holds cards itself: POST /api/card {question, answer, options} answers {ok, id}, and
+// GET /api/card?id= hands the card back to its cards surface as a trnv:card event. A link
+// carries only the id (#c=<station>&card=<id>), so what foundry sends is the body, and what
+// comes back is the link. The evidence rides beside the three fields TRNV names today: if its
+// worker does not store them, they are dropped on that side, not here.
+const TRNV = 'https://trnv.ai-n.workers.dev';
+const trnvcrd = (card) => ({
+  question: card.q,
+  answer: card.a,
+  options: [],
+  provider: card.provider,
+  sources: card.sources,
+  inspected: card.inspected,
+  held: card.held,
+  changed: card.changed,
+  unresolved: card.unresolved,
+  blocked: card.blocked,
+  notAttempted: card.notAttempted,
+  attention: card.attention,
+  ...(card.dspps ? { dspps: card.dspps } : {}),
+});
+const crdlnk = (id) => `${TRNV}/#c=441.0&card=${encodeURIComponent(id)}`;
+
+async function sndtrnv(button, card) {
+  if (!card) return;
+  const label = button.textContent;
+  button.textContent = 'sending…';
+  try {
+    const response = await fetch(`${TRNV}/api/card`, {
+      method: 'POST',
+      mode: 'cors',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(trnvcrd(card)),
+    });
+    const body = await response.json().catch(() => null);
+    if (response.ok && body?.ok && body.id) {
+      await copyText(crdlnk(body.id));
+      button.textContent = 'link copied';
+      button.title = crdlnk(body.id);
+    } else {
+      button.textContent = `refused ${response.status}`;
+    }
+  } catch (error) {
+    button.textContent = 'unreachable';
+    // The browser will not send this until trnv answers the preflight: OPTIONS /api/card
+    // returns 405 today, and the POST response carries no access-control-allow-origin.
+    button.title = 'blocked before sending: trnv does not answer the CORS preflight for /api/card';
+    console.warn('trnv: the card was not sent', error);
+  }
+  setTimeout(() => { button.textContent = label; }, 2400);
+}
+
+$('trnvbtn')?.addEventListener('click', (event) => sndtrnv(event.currentTarget, cardcst()));
+$('trnvdfbtn')?.addEventListener('click', (event) => sndtrnv(event.currentTarget, carddf()));
 
 /* ------------------------------------------------------------- selection bar */
 
