@@ -6,7 +6,7 @@
 //
 // Beside the text, the page layout is measured: where each text item starts, clustered into
 // columns. A two-column appeal reads as interleaved lines if extraction ignores that, so
-// the assay states it as a fact about the page instead of leaving it to be discovered
+// the survey states it as a fact about the page instead of leaving it to be discovered
 // after the text has already been scrambled.
 
 import { extractText, getDocumentProxy } from 'unpdf';
@@ -78,7 +78,7 @@ export function columnStats(items, pageWidth) {
   };
 }
 
-// A second pass over the pages, only for geometry. Failure here must not fail the assay:
+// A second pass over the pages, only for geometry. Failure here must not fail the survey:
 // a PDF with an odd text layer still has text.
 async function pageLayouts(pdf, totalPages) {
   const pages = [];

@@ -1,5 +1,5 @@
 // JSON / JSONC: a small hand-written parser, because JSON.parse throws away the
-// offsets that everything else in the assay depends on. Ranges are the root's
+// offsets that everything else in the survey depends on. Ranges are the root's
 // own children — one per top-level key or array element.
 //
 // Comments are skipped rather than emitted: a comment inside a pair would overlap

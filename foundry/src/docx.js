@@ -1,13 +1,13 @@
 // Word (.docx): a ZIP holding word/document.xml, so the text is recovered from the XML.
 //
-// The paragraph is the unit, the way a page is the unit of a PDF. `assay` is handed
+// The paragraph is the unit, the way a page is the unit of a PDF. `survey` is handed
 // paragraph hints (heading / list / body), so the range for a paragraph carries a kind
 // instead of the bare text.block a pasted string would get.
 //
 // Nothing leaves the machine: this runs in the browser, in the Worker and in Node with the
 // same code.
 
-import { assay } from './assay.js';
+import { survey } from './survey.js';
 import { parseText } from './lex-text.js';
 import { readZip } from './unzip.js';
 import { buildTree, retag } from './tree.js';
@@ -115,7 +115,7 @@ function paragraphAt(paragraphs, offset) {
   return null;
 }
 
-export async function assayDocx(data, { path = '', taxonomy, grammar } = {}) {
+export async function surveyDocx(data, { path = '', taxonomy, grammar } = {}) {
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
   const { text, paragraphs, total, tables, headings, lists } = await extractDocx(data);
 
@@ -123,7 +123,7 @@ export async function assayDocx(data, { path = '', taxonomy, grammar } = {}) {
   // paragraph would be an anonymous text.block.
   const hints = parseText(text).nodes.map((node) => kindOf(paragraphAt(paragraphs, node.start)));
 
-  const report = assay(text, { language: 'text', path, taxonomy, grammar, hints });
+  const report = survey(text, { language: 'text', path, taxonomy, grammar, hints });
 
   report.language = 'docx';
   report.docx = {

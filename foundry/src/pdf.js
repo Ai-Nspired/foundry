@@ -1,9 +1,9 @@
-// PDF: extract the text layer with unpdf, then assay it like any other text.
+// PDF: extract the text layer with unpdf, then survey it like any other text.
 //
 // One extractor for every door — see src/extract.js. There is no bundled pdf.js and no
 // second copy for the browser, so the page, the CLI and the Worker cannot drift apart.
 
-import { assay } from './assay.js';
+import { survey } from './survey.js';
 import { retag } from './tree.js';
 import { extractWithUnpdf } from './extract.js';
 
@@ -22,13 +22,13 @@ export async function extractPdf(data) {
   return extractWithUnpdf(data);
 }
 
-export async function assayPdf(data, { path = '', taxonomy, grammar } = {}) {
+export async function surveyPdf(data, { path = '', taxonomy, grammar } = {}) {
   // Read the size before extraction: the buffer can be transferred or detached by the
   // parser, so measuring it afterwards is unreliable.
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
   const { text, pages, pageCount, layout } = await extractWithUnpdf(data);
 
-  const report = assay(text, { language: 'text', path, taxonomy, grammar });
+  const report = survey(text, { language: 'text', path, taxonomy, grammar });
 
   report.language = 'pdf';
   report.pdf = {

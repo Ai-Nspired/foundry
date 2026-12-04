@@ -5,7 +5,7 @@
 // report it returns has exactly the shape the text-layer path produces, so nothing
 // downstream has to know a page was read by OCR.
 
-import { assay } from './assay.js';
+import { survey } from './survey.js';
 import { joinPages } from './extract.js';
 import { unitOf } from './tree.js';
 import { MIN_OCR_CONFIDENCE } from './ocr-gate.js';
@@ -18,7 +18,7 @@ function pageAt(pages, offset) {
 export function mergeOcrText(report, texts, { path = '', taxonomy, grammar } = {}) {
   // An empty text layer is the normal case here, not a missing one: a fully scanned PDF
   // has no text at all, which is exactly what OCR is for. Only a missing string is an error.
-  if (!report?.pdf || typeof report?.text !== 'string') throw new Error('no extracted text to replace: assay the PDF first');
+  if (!report?.pdf || typeof report?.text !== 'string') throw new Error('no extracted text to replace: survey the PDF first');
 
   const pageTexts = report.pdf.pages.map((page) => report.text.slice(page.start, page.end));
   const confidence = new Map();
@@ -41,9 +41,9 @@ export function mergeOcrText(report, texts, { path = '', taxonomy, grammar } = {
     page.columnConfidence = before?.columnConfidence ?? null;
     page.ocrConfidence = confidence.has(page.index) ? Number(confidence.get(page.index).toFixed(1)) : null;
   }
-  const next = assay(text, { language: 'text', path, taxonomy, grammar });
+  const next = survey(text, { language: 'text', path, taxonomy, grammar });
   // Same contract as ingest: `.text` is reachable by callers and stays out of JSON reports.
-  // assay() alone does not attach it, so without this the merged answer had text in its
+  // survey() alone does not attach it, so without this the merged answer had text in its
   // records and nowhere to slice from — which broke both ?key= extraction and the page.
   Object.defineProperty(next, 'text', { value: text, enumerable: false, configurable: true });
 

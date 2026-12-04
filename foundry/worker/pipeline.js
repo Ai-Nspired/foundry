@@ -2,8 +2,8 @@
 //
 // An object lands in the bucket and this Worker parses it after the response is sent
 // (ctx.waitUntil from /api/upload), so the caller stops waiting at "queued" and polls the
-// answer instead. A queue on the account still carries the other Worker's work, and its
-// only consumer is diff, not this one; nothing here publishes to it.
+// answer instead. The bucket's object-create rule still feeds survey-jobs for objects
+// written straight into R2, and that queue's one consumer is diff, not this Worker.
 //
 // The text-layer check is the cheap gate: pages with text never need OCR, so only the
 // pages that come back empty are candidates for it later. The reading itself happens in
@@ -11,18 +11,18 @@
 // because the answer lives here and the report must keep its shape.
 
 import { scanPages } from '../src/ocr-gate.js';
-import { assayAny } from '../src/ingest.js';
+import { surveyAny } from '../src/ingest.js';
 import { mergeOcrText } from '../src/ocr-merge.js';
 import taxonomy from '../src/taxonomy.json';
 import grammar from '../src/grammar.json';
 
-export const ANSWER_SUFFIX = '.assay.json';
+export const ANSWER_SUFFIX = '.survey.json';
 
 export { MIN_PAGE_CHARS } from '../src/ocr-gate.js';
 
 export const answerKey = (key) => `${key}${ANSWER_SUFFIX}`;
 
-// An object we wrote is not an object to assay. Without this the consumer would read its
+// An object we wrote is not an object to survey. Without this the consumer would read its
 // own output, write another, and never stop.
 export function isJob(key) {
   return Boolean(key) && !key.endsWith(ANSWER_SUFFIX);
@@ -32,19 +32,19 @@ export function nameOf(key) {
   return String(key).split('/').pop() || key;
 }
 
-export async function assayObject(env, key) {
+export async function surveyObject(env, key) {
   const object = await env.BUCKET.get(key);
   if (!object) throw new Error(`object not found: ${key}`);
 
   const data = await object.arrayBuffer();
   // Keys are content-addressed, so the original filename lives in metadata. Falling back
-  // to the key keeps objects written before that change assayable.
+  // to the key keeps objects written before that change surveyable.
   const name = object.customMetadata?.name || nameOf(key);
   // The parsers can transfer the buffer to their worker, detaching it, so take the size
   // from R2 rather than reading data.byteLength after the parse.
   const bytes = object.size ?? data.byteLength;
 
-  const report = await assayAny(data, { name, taxonomy, grammar });
+  const report = await surveyAny(data, { name, taxonomy, grammar });
 
   return { report, bytes, name };
 }
@@ -99,7 +99,7 @@ export async function processKey(env, key) {
   }
 
   try {
-    const { report, bytes, name } = await assayObject(env, key);
+    const { report, bytes, name } = await surveyObject(env, key);
     return await storeAnswer(env, key, { report, bytes, name, started });
   } catch (error) {
     const answer = {
@@ -126,10 +126,10 @@ export async function processKey(env, key) {
 // its shape and the gate is re-run, so a page that was weak becomes complete.
 export async function ocrAnswer(env, key, texts, engine = null) {
   const started = Date.now();
-  const { report, bytes, name } = await assayObject(env, key);
+  const { report, bytes, name } = await surveyObject(env, key);
 
   if (!report.pdf) throw new Error('OCR text can only be merged into a PDF');
-  if (typeof report.text !== 'string') throw new Error('no extracted text to merge into: assay the PDF again');
+  if (typeof report.text !== 'string') throw new Error('no extracted text to merge into: survey the PDF again');
 
   const merged = mergeOcrText(report, texts, { path: name, taxonomy, grammar });
   if (engine) merged.pdf.ocrSource = engine;

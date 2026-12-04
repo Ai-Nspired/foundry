@@ -1,4 +1,4 @@
-// The text reader: a assay report becomes claims.
+// The text reader: a survey report becomes claims.
 //
 // This is the only file in the instrument that knows what a report is — records, tree,
 // selftest, taxonomy stamps. WEAVE does not, RIPPLE does not, and the core is therefore

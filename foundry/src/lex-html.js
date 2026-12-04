@@ -1,7 +1,7 @@
 // HTML front end. A tag scanner that emits disjoint, ordered ranges:
 // doctype / declaration / comment / open-tag / close-tag / text / raw-content.
 // Raw-text elements (script, style, textarea, title) get their body as a separate
-// range tagged with the language it holds, so the assay can recurse into it.
+// range tagged with the language it holds, so the survey can recurse into it.
 
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title']);
 const LANGUAGE_OF = { script: 'js', style: 'css' };

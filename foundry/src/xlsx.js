@@ -5,7 +5,7 @@
 // gets the same offsets, the same citations and the same round-trip proof a .csv gets.
 // Only the kinds differ (xlsx.row / xlsx.header), which is what `alias` is for.
 
-import { assay } from './assay.js';
+import { survey } from './survey.js';
 import { readZip } from './unzip.js';
 
 function sample(bytes) {
@@ -112,11 +112,11 @@ function sheetOf(sheets, offset) {
   return sheets.length ? sheets[sheets.length - 1].index : null;
 }
 
-export async function assayXlsx(data, { path = '', taxonomy, grammar } = {}) {
+export async function surveyXlsx(data, { path = '', taxonomy, grammar } = {}) {
   const fileBytes = data?.byteLength ?? data?.length ?? 0;
   const { text, sheets } = await extractXlsx(data);
 
-  const report = assay(text, { language: 'csv', alias: 'xlsx', path, taxonomy, grammar });
+  const report = survey(text, { language: 'csv', alias: 'xlsx', path, taxonomy, grammar });
 
   report.language = 'xlsx';
   report.xlsx = {

@@ -1,4 +1,4 @@
-// A directory as one artifact: walk it, assay every file, write a bundle and a manifest.
+// A directory as one artifact: walk it, survey every file, write a bundle and a manifest.
 //
 // The bundle is the reading half — each file's text and the ranges into it. The manifest is
 // the checkable half: the sha256 of every input, whether its ranges round-tripped, whether
@@ -13,12 +13,12 @@
 import { mkdir, readdir, readFile, lstat, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { assayAny } from './ingest.js';
+import { surveyAny } from './ingest.js';
 import { reconstruct } from './reconstruct.js';
-import { VERSION } from './assay.js';
+import { VERSION } from './survey.js';
 
-const BUNDLE_SCHEMA = 'assay.bundle/1';
-const MANIFEST_SCHEMA = 'assay.manifest/1';
+const BUNDLE_SCHEMA = 'survey.bundle/1';
+const MANIFEST_SCHEMA = 'survey.manifest/1';
 
 // One file, not a corpus: the same ceiling the upload door enforces, so a bundle cannot
 // quietly carry something the API would refuse.
@@ -87,7 +87,7 @@ async function collect(paths, { skipDirs, skipPaths, maxBytes }) {
 
     let info;
     try {
-      // A named path is assayed even when it is a symlink, as its canonical target; one
+      // A named path is surveyed even when it is a symlink, as its canonical target; one
       // found during the walk is not, because following links can loop and can leave the
       // directory asked for.
       info = explicit ? await stat(target) : await lstat(target);
@@ -116,7 +116,7 @@ async function collect(paths, { skipDirs, skipPaths, maxBytes }) {
       try {
         entries = await readdir(target, { withFileTypes: true });
       } catch (error) {
-        // An unreadable directory is one named failure; its siblings are still assayed.
+        // An unreadable directory is one named failure; its siblings are still surveyed.
         failed.push({ absolute: target, error: reasonFor(error) });
         return;
       }
@@ -135,7 +135,7 @@ async function collect(paths, { skipDirs, skipPaths, maxBytes }) {
       return;
     }
 
-    // The same file reached twice (a directory and a file argument) is assayed once.
+    // The same file reached twice (a directory and a file argument) is surveyed once.
     if (seen.has(target)) return;
     seen.add(target);
 
@@ -180,7 +180,7 @@ function summarise(manifestFiles) {
 }
 
 export async function buildBundle(paths, {
-  outDir = 'assay-bundle',
+  outDir = 'survey-bundle',
   taxonomy,
   grammar,
   plain = false,
@@ -207,7 +207,7 @@ export async function buildBundle(paths, {
   for (const file of files) {
     try {
       const bytes = await readFile(file.absolute);
-      const report = await assayAny(bytes, { name: file.path, taxonomy, grammar });
+      const report = await surveyAny(bytes, { name: file.path, taxonomy, grammar });
       const sha256 = digest(bytes);
       const rebuilt = reconstruct(report);
 
@@ -290,7 +290,7 @@ export async function buildBundle(paths, {
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
 
   // Writing is the one step that touches the caller's disk, and it fails for reasons the
-  // assay cannot foresee: an existing file where a directory was asked for, a read-only
+  // survey cannot foresee: an existing file where a directory was asked for, a read-only
   // parent, a full disk. It gets the same named failure the walk does, and no stack trace.
   try {
     await mkdir(out, { recursive: true });

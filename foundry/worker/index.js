@@ -1,11 +1,11 @@
-// POST /api/assay — the programmatic door.
+// POST /api/survey — the programmatic door.
 //
 // Same engine as the page and the CLI: the only difference is where the bytes come from.
 // Anything that is not /api/* is handed straight to the static assets, so a visitor
 // reading the page costs no Worker invocation.
 //
 //   curl --data-binary @file.pdf \
-//     'https://<host>/api/assay?name=file.pdf' | jq .report.pdf
+//     'https://<host>/api/survey?name=file.pdf' | jq .report.pdf
 //
 // Four rules hold across every route here:
 //   * an error always carries a stable `code` as well as a message, so a client branches
@@ -15,8 +15,8 @@
 //     has to remember to check;
 //   * selection is the same token language everywhere: kind, group, `#index`, `#from-to`.
 
-import { VERSION } from '../src/assay.js';
-import { assayAny, ACCEPTS } from '../src/ingest.js';
+import { VERSION } from '../src/survey.js';
+import { surveyAny, ACCEPTS } from '../src/ingest.js';
 import { processKey, readAnswer, ocrAnswer, answerKey, ANSWER_SUFFIX } from './pipeline.js';
 import { scanPages, MIN_PAGE_CHARS, MIN_OCR_CONFIDENCE } from '../src/ocr-gate.js';
 import { reconstruct } from '../src/reconstruct.js';
@@ -43,24 +43,24 @@ const MAX_UNITS = 1000;
 const MAX_QUESTION_CHARS = 2_000;
 const INBOX_PREFIX = 'by-hash/';
 
-// Which routes spend money: a assay, an extract, a queue write, an OCR merge, a diff.
-const WRITE_PATHS = new Set(['/api/assay', '/api/extract', '/api/upload', '/api/ocr-result', '/api/diff', '/api/reconstruct']);
+// Which routes spend money: a survey, an extract, a queue write, an OCR merge, a diff.
+const WRITE_PATHS = new Set(['/api/survey', '/api/extract', '/api/upload', '/api/ocr-result', '/api/diff', '/api/reconstruct']);
 const RATE = { write: 60, read: 240, windowMs: 60_000 };
 
 // Every route this Worker answers, described once. The health document hands back this
 // map, and a 404 hands back its paths, so a route cannot be served without being
 // advertised: the two lists used to be written separately and had drifted.
 const ROUTE_DOCS = {
-  'POST /api/assay': 'bytes in, report out, parsed in the request',
+  'POST /api/survey': 'bytes in, report out, parsed in the request',
   'POST /api/extract': 'bytes in, selected units with their text out; ?question= is answered by the truth ledger, with its layer, verifier and citations carried, or decided by ARA with standing Memoria beside the specimen and nominated to the provisional layer; ?maxChars= is where the text stops; the answer carries its card — q/a for CODS, question/answer for TRNV — with the authority stamp in options',
   'GET /api/extract?key=': 'the stored answer instead of the bytes, so OCR text reaches extraction',
   'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; this Worker parses it in the background`,
   'GET /api/result?key=': 'the stored answer for a queued key',
   'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
-  'POST /api/diff': 'two assays in (key or text), steps from the closed vocabulary out, with residue and the replay verdict',
+  'POST /api/diff': 'two surveys in (key or text), steps from the closed vocabulary out, with residue and the replay verdict',
   'GET /api/file?key=': 'the original bytes for a key, so a browser can OCR them',
   'POST /api/ocr-result?key=': 'pages read in a browser, merged into the stored answer',
-  'POST /api/reconstruct?name=': 'assay bytes, rebuild the file, return it with both hashes',
+  'POST /api/reconstruct?name=': 'survey bytes, rebuild the file, return it with both hashes',
   'GET /api/reconstruct?key=': 'same for a queued file, compared against the stored original',
 };
 
@@ -99,13 +99,13 @@ function fail(code, error, status = 400, extra = {}) {
   return json({ ok: false, code, error, ...extra }, status);
 }
 
-// Optional gate. With no ASSAY_TOKEN set the API behaves exactly as before, so nothing
+// Optional gate. With no SURVEY_TOKEN set the API behaves exactly as before, so nothing
 // breaks; set the secret and every route that reads or writes the bucket requires
 // `Authorization: Bearer <token>`.
 function denied(request, env) {
-  if (!env.ASSAY_TOKEN) return null;
+  if (!env.SURVEY_TOKEN) return null;
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
-  const want = env.ASSAY_TOKEN;
+  const want = env.SURVEY_TOKEN;
   if (given.length !== want.length) return fail('E_UNAUTHORIZED', 'unauthorized', 401);
 
   let diff = 0;
@@ -210,15 +210,15 @@ function belowFloor(report, url, payload) {
 async function sideOf(env, value, fallbackName) {
   if (value == null) throw new Error('each side is required');
   if (typeof value === 'string') {
-    return assayAny(new TextEncoder().encode(value), { name: fallbackName, taxonomy, grammar });
+    return surveyAny(new TextEncoder().encode(value), { name: fallbackName, taxonomy, grammar });
   }
   if (value.key) {
     const answer = await readAnswer(env, value.key);
-    if (!answer?.report) throw new Error(`no finished assay for key: ${value.key}`);
+    if (!answer?.report) throw new Error(`no finished survey for key: ${value.key}`);
     return answer.report;
   }
   if (typeof value.text === 'string') {
-    return assayAny(new TextEncoder().encode(value.text), { name: value.name || fallbackName, taxonomy, grammar });
+    return surveyAny(new TextEncoder().encode(value.text), { name: value.name || fallbackName, taxonomy, grammar });
   }
   throw new Error('each side is a { key } or a { text, name }');
 }
@@ -229,7 +229,7 @@ export default {
 
     // The bare root is this Worker's page, not the code-blox playground that happens to
     // sit at index.html in the same static build. It has to send the caller to
-    // /foundry/ rather than serve that page's bytes from here, because the assay page
+    // /foundry/ rather than serve that page's bytes from here, because the survey page
     // imports ./src/* and ./vendor/* relative to itself.
     if (url.pathname === '/') return Response.redirect(new URL('/foundry/', url).toString(), 302);
 
@@ -242,16 +242,16 @@ export default {
     if (url.pathname === '/api/health') {
       return json({
         ok: true,
-        service: 'assay',
+        service: 'survey',
         version: VERSION,
         build: env.BUILD_SHA || null,
         accepts: ACCEPTS,
         maxBytes: MAX_BYTES,
-        auth: Boolean(env.ASSAY_TOKEN),
+        auth: Boolean(env.SURVEY_TOKEN),
         selection: {
           tokens: ['kind', 'group', '#index', '#from-to', 'all', 'none'],
           negate: 'prefix a token with - to exclude it',
-          where: '?select= on /api/assay and /api/extract, or in the page',
+          where: '?select= on /api/survey and /api/extract, or in the page',
         },
         limits: { units: MAX_UNITS, textChars: MAX_TEXT_CHARS, diffBytes: MAX_DIFF_BYTES, uploadBytes: MAX_UPLOAD_BYTES },
         rate: { writePerMinute: Number(env.RATE_WRITE_LIMIT) || RATE.write, readPerMinute: Number(env.RATE_READ_LIMIT) || RATE.read, scope: 'per address, fixed window' },
@@ -312,7 +312,7 @@ export default {
       const poll = `/api/result?key=${encodeURIComponent(key)}`;
 
       // A finished answer is the cache. The same bytes under a different filename are the
-      // same assay, so this returns the existing one instead of paying for it again.
+      // same survey, so this returns the existing one instead of paying for it again.
       let existing = null;
       try {
         existing = await readAnswer(env, key);
@@ -440,7 +440,7 @@ export default {
       }
     }
 
-    // Rebuild the file from its own assay and hand the bytes back. The two hashes travel
+    // Rebuild the file from its own survey and hand the bytes back. The two hashes travel
     // with the body so the caller checks rather than trusts: `x-match: true` is a
     // comparison, not a claim, and a container gets a refusal instead of an impostor.
     if (url.pathname === '/api/reconstruct') {
@@ -462,7 +462,7 @@ export default {
 
       if (key) {
         const answer = await readAnswer(env, key);
-        if (!answer?.report) return fail('E_KEY', `no finished assay for key: ${key}`, 404, { key });
+        if (!answer?.report) return fail('E_KEY', `no finished survey for key: ${key}`, 404, { key });
         // The answer carries the text beside the report, because a report keeps its text
         // out of JSON on purpose. Put it back before rebuilding.
         report = { ...answer.report, ...(typeof answer.text === 'string' ? { text: answer.text } : {}) };
@@ -476,7 +476,7 @@ export default {
         name = safeName(url.searchParams.get('name') || request.headers.get('x-filename') || 'upload');
 
         try {
-          report = await assayAny(original, { name, taxonomy, grammar });
+          report = await surveyAny(original, { name, taxonomy, grammar });
         } catch (e) {
           return fail('E_PARSE', String((e && e.message) || e), 500, { path: name });
         }
@@ -554,7 +554,7 @@ export default {
       });
     }
 
-    // Two assays, compared by unit content. Each side is a finished key or pasted text,
+    // Two surveys, compared by unit content. Each side is a finished key or pasted text,
     // so this works on two queued files, two pastes, or one of each.
     if (url.pathname === '/api/diff') {
       const blocked = denied(request, env);
@@ -600,7 +600,7 @@ export default {
     const guarded = denied(request, env);
     if (guarded) return guarded;
 
-    const routes = ['/api/assay', '/api/extract'];
+    const routes = ['/api/survey', '/api/extract'];
     if (!routes.includes(url.pathname)) {
       return fail('E_ROUTE', `no route ${url.pathname}`, 404, { paths: ROUTE_PATHS });
     }
@@ -617,7 +617,7 @@ export default {
         return fail('E_METHOD', 'GET /api/extract?key= — or POST with the bytes as the body', 405);
       }
       const answer = await readAnswer(env, storedKey);
-      if (!answer?.report) return fail('E_KEY', `no finished assay for key: ${storedKey}`, 404, { key: storedKey });
+      if (!answer?.report) return fail('E_KEY', `no finished survey for key: ${storedKey}`, 404, { key: storedKey });
       report = answer.report;
       name = report.path || storedKey;
       storedText = typeof answer.text === 'string' ? answer.text : null;
@@ -630,20 +630,20 @@ export default {
       name = url.searchParams.get('name') || (request.headers.get('x-filename') ?? '') || 'upload';
 
       try {
-        report = await assayAny(body.data, { name, taxonomy, grammar });
+        report = await surveyAny(body.data, { name, taxonomy, grammar });
       } catch (e) {
         return fail('E_PARSE', String((e && e.message) || e), 500, { path: name });
       }
     }
 
-    // Same gate as the queue consumer, so a file assayed through this door reports the
+    // Same gate as the queue consumer, so a file surveyed through this door reports the
     // same status, the same pages, and the same OCR decision as one sent through R2.
     const gate = scanPages(report);
     // No ?limit means no trimming: the engine's own 1,000-unit cap still applies.
     const limit = url.searchParams.has('limit') ? intParam(url, 'limit', MAX_UNITS, 0, MAX_UNITS) : null;
     const units = url.searchParams.get('units') !== '0';
 
-    if (url.pathname === '/api/assay') {
+    if (url.pathname === '/api/survey') {
       const payload = {
         ok: true,
         status: gate.status,

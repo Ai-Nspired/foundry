@@ -29,7 +29,7 @@ CREATE TABLE IF NOT EXISTS pulse_memories (
   text TEXT NOT NULL,
   kind TEXT NOT NULL,               -- model_suggested
   status TEXT NOT NULL,             -- candidate
-  source TEXT NOT NULL,             -- assay
+  source TEXT NOT NULL,             -- survey
   specimen TEXT,
   plan_sha TEXT,
   input_hash TEXT,

@@ -7,15 +7,15 @@
 // compound-file formats, then the text-shaped ones. Anything unclaimed is decoded with a
 // detected charset rather than assumed to be UTF-8, and the guess is reported.
 
-import { assay } from './assay.js';
-import { assayPdf, looksLikePdf } from './pdf.js';
-import { assayDocx, looksLikeDocx } from './docx.js';
-import { assayXlsx, looksLikeXlsx } from './xlsx.js';
-import { assayPptx, looksLikePptx } from './pptx.js';
-import { assayDoc, looksLikeDoc } from './doc.js';
-import { assayXls, looksLikeXls } from './xls.js';
-import { assayRtf, looksLikeRtf } from './rtf.js';
-import { assayEml, looksLikeEml } from './eml.js';
+import { survey } from './survey.js';
+import { surveyPdf, looksLikePdf } from './pdf.js';
+import { surveyDocx, looksLikeDocx } from './docx.js';
+import { surveyXlsx, looksLikeXlsx } from './xlsx.js';
+import { surveyPptx, looksLikePptx } from './pptx.js';
+import { surveyDoc, looksLikeDoc } from './doc.js';
+import { surveyXls, looksLikeXls } from './xls.js';
+import { surveyRtf, looksLikeRtf } from './rtf.js';
+import { surveyEml, looksLikeEml } from './eml.js';
 import { decodeText } from './encoding.js';
 
 export const ACCEPTS = [
@@ -23,7 +23,7 @@ export const ACCEPTS = [
   'csv', 'tsv', 'html', 'css', 'js', 'json', 'markdown', 'text',
 ];
 
-// The assayed text, kept beside the report but off it: JSON never carries it, and a
+// The surveyed text, kept beside the report but off it: JSON never carries it, and a
 // caller that wants the bytes of a unit (extraction, OCR, the page) already has them
 // here instead of re-decoding the file.
 function withText(report, text) {
@@ -34,34 +34,34 @@ function withText(report, text) {
   return report;
 }
 
-export async function assayAny(input, { name = '', taxonomy, grammar, attachments = true } = {}) {
+export async function surveyAny(input, { name = '', taxonomy, grammar, attachments = true } = {}) {
   // One normalisation at the door: a Worker hands over an ArrayBuffer, Node hands over a
   // Buffer, and a browser hands over either. Every detector below can then assume a view.
   const data = input instanceof Uint8Array ? input : new Uint8Array(input);
 
   // The binary extractors attach their own text; only the decoded path needs it here.
-  if (looksLikePdf(data, name)) return assayPdf(data, { path: name, taxonomy, grammar });
-  if (looksLikeDocx(data, name)) return assayDocx(data, { path: name, taxonomy, grammar });
-  if (looksLikeXlsx(data, name)) return assayXlsx(data, { path: name, taxonomy, grammar });
-  if (looksLikePptx(data, name)) return assayPptx(data, { path: name, taxonomy, grammar });
-  if (looksLikeDoc(data, name)) return assayDoc(data, { path: name, taxonomy, grammar });
-  if (looksLikeXls(data, name)) return assayXls(data, { path: name, taxonomy, grammar });
-  if (looksLikeRtf(data, name)) return assayRtf(data, { path: name, taxonomy, grammar });
+  if (looksLikePdf(data, name)) return surveyPdf(data, { path: name, taxonomy, grammar });
+  if (looksLikeDocx(data, name)) return surveyDocx(data, { path: name, taxonomy, grammar });
+  if (looksLikeXlsx(data, name)) return surveyXlsx(data, { path: name, taxonomy, grammar });
+  if (looksLikePptx(data, name)) return surveyPptx(data, { path: name, taxonomy, grammar });
+  if (looksLikeDoc(data, name)) return surveyDoc(data, { path: name, taxonomy, grammar });
+  if (looksLikeXls(data, name)) return surveyXls(data, { path: name, taxonomy, grammar });
+  if (looksLikeRtf(data, name)) return surveyRtf(data, { path: name, taxonomy, grammar });
   if (looksLikeEml(data, name)) {
-    return assayEml(data, {
+    return surveyEml(data, {
       path: name,
       taxonomy,
       grammar,
       // One level of attachments, never a chain: a message attached to a message is
       // listed, not followed.
-      assayAttachment: attachments
-        ? (bytes, childName) => assayAny(bytes, { name: childName, taxonomy, grammar, attachments: false })
+      surveyAttachment: attachments
+        ? (bytes, childName) => surveyAny(bytes, { name: childName, taxonomy, grammar, attachments: false })
         : null,
     });
   }
 
   const decoded = decodeText(data);
-  const report = assay(decoded.text, { path: name, taxonomy, grammar });
+  const report = survey(decoded.text, { path: name, taxonomy, grammar });
   report.encoding = {
     charset: decoded.charset,
     bom: decoded.bom,

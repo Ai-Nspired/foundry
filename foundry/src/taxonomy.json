@@ -111,7 +111,7 @@
       ]
     },
     "xls": {
-      "note": "The same row unit as an .xlsx, from the BIFF8 records instead of a ZIP: one kind set, so a 2003 workbook and a 2010 workbook are assayed the same way.",
+      "note": "The same row unit as an .xlsx, from the BIFF8 records instead of a ZIP: one kind set, so a 2003 workbook and a 2010 workbook are surveyed the same way.",
       "kinds": [
         { "kind": "xls.header", "node": "header", "group": "structure" },
         { "kind": "xls.row", "node": "row", "group": "record" }
