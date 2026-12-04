@@ -10,6 +10,11 @@ import { hash } from './hash.js';
 
 const RECORD = /^#(\d+)(?:-(\d+))?$/;
 const SPECIAL = new Set(['all', 'none']);
+// A token may say which namespace it names: `kind:csv.row` and `group:table`. The bare
+// name selects the same records, because a kind and a group are both matched against the
+// record, but the prefix lets a caller be explicit and lets `unknown` report the miss
+// against the namespace that was actually asked for.
+const SCOPED = /^(kind|group):(.+)$/;
 
 // Acceps "csv.row,-csv.header,#3-9", an array of the same, or {include, exclude}.
 export function parseSelection(spec) {
@@ -29,6 +34,8 @@ export function parseSelection(spec) {
     if (!token) return;
 
     token = RECORD.test(token) ? token : token.toLowerCase();
+    const scoped = SCOPED.exec(token);
+    if (scoped) token = `${scoped[1]}:${scoped[2]}`;
     if (!list.includes(token)) list.push(token);
   };
 
@@ -51,11 +58,17 @@ function inRecordRange(token, index) {
 }
 
 function matches(tokens, record) {
-  return tokens.some((token) =>
-    token === 'all' ||
-    token === record.kind ||
-    (record.group != null && token === record.group) ||
-    inRecordRange(token, record.index));
+  return tokens.some((token) => {
+    if (token === 'all') return true;
+    const scoped = SCOPED.exec(token);
+    if (scoped) {
+      const name = scoped[2];
+      return scoped[1] === 'kind' ? name === record.kind : record.group != null && name === record.group;
+    }
+    return token === record.kind ||
+      (record.group != null && token === record.group) ||
+      inRecordRange(token, record.index);
+  });
 }
 
 // kind → group, from the taxonomy, falling back to what the report recorded. The
@@ -92,6 +105,8 @@ export function buildPlan(report, spec = null, { taxonomy = null, limit = 1000 }
 
   const unknown = [...selection.include, ...selection.exclude].filter((token) => {
     if (SPECIAL.has(token) || RECORD.test(token)) return false;
+    const scoped = SCOPED.exec(token);
+    if (scoped) return scoped[1] === 'kind' ? !knownKinds.has(scoped[2]) : !knownGroups.has(scoped[2]);
     return !knownKinds.has(token) && !knownGroups.has(token);
   });
 
