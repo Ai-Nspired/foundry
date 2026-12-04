@@ -13,7 +13,8 @@
 //   * a report can be trimmed on the wire (`?limit=`, `?units=0`) without being re-read;
 //   * coverage can be made a hard gate (`?min_coverage=`) instead of a number a caller
 //     has to remember to check;
-//   * selection is the same token language everywhere: kind, group, `#index`, `#from-to`.
+//   * selection is the same token language everywhere: `kind:NAME`, `group:NAME` (or the
+//     bare name, which resolves to the same record set), `#index`, `#from-to`.
 
 import { VERSION } from '../src/survey.js';
 import { surveyAny, ACCEPTS } from '../src/ingest.js';
@@ -253,7 +254,8 @@ export default {
         maxBytes: MAX_BYTES,
         auth: Boolean(env.SURVEY_TOKEN),
         selection: {
-          tokens: ['kind', 'group', '#index', '#from-to', 'all', 'none'],
+          tokens: ['kind:NAME', 'group:NAME', '#index', '#from-to', 'all', 'none'],
+          bare: 'a bare kind or group name is the same token, so ?select=text.block and ?select=kind:text.block select alike',
           negate: 'prefix a token with - to exclude it',
           where: '?select= on /api/survey and /api/extract, or in the page',
         },
