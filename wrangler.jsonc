@@ -18,7 +18,11 @@
       { "name": "ARA", "type": "service", "service": "ara", "environment": "production" },
       // The communicator: where a question nobody has answered yet is handed to be answered,
       // and where a card is published so it can be carried and read back by its id.
-      { "name": "TRNV", "type": "service", "service": "trnv", "environment": "production" }
+      { "name": "TRNV", "type": "service", "service": "trnv", "environment": "production" },
+      // The parser next door. survey-jobs has one consumer and it is diff's, so a file that
+      // needs parsing is handed to diff over this binding instead of being produced into a
+      // queue this Worker does not consume.
+      { "name": "DIFF", "type": "service", "service": "diff", "environment": "production" }
     ]
   },
   // No custom route here on purpose. diff.nspired.cc belongs to the `diff` Worker, not
@@ -40,13 +44,10 @@
     { "binding": "LEDGER", "database_name": "diff-ledger", "database_id": "ba4df7d9-5255-4bf5-9b26-4aa358cfca95" }
   ],
   "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "r2-explorer-bucket" }],
-  // Producer only. The consumer of survey-jobs is the `diff` Worker, not this one: a queue
-  // has exactly one consumer, and claiming it here is what made a deploy fail with code
-  // 11004 and would have taken the pipeline off diff. This Worker may send a job; diff
-  // is the one that works it.
-  "queues": {
-    "producers": [{ "binding": "JOBS", "queue": "survey-jobs" }]
-  },
+  // No queue binding of any kind. survey-jobs belongs to diff, which is both its producer
+  // and its only consumer; reaching into it from here is what made a deploy fail with code
+  // 11004. Uploads are passed to diff through the DIFF service binding above instead.
+  // The inbox bucket stays, because the answer diff writes is read back from it here.
   // One object per caller address, holding two counters. The class is exported by
   // foundry/worker/limiter.js; the migration is what tells Cloudflare to create it.
   "durable_objects": {

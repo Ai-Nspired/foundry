@@ -17,7 +17,7 @@
 
 import { VERSION } from '../src/survey.js';
 import { surveyAny, ACCEPTS } from '../src/ingest.js';
-import { processKey, readAnswer, ocrAnswer, answerKey, isJob, ANSWER_SUFFIX } from './pipeline.js';
+import { readAnswer, ocrAnswer, answerKey, ANSWER_SUFFIX } from './pipeline.js';
 import { scanPages, MIN_PAGE_CHARS, MIN_OCR_CONFIDENCE } from '../src/ocr-gate.js';
 import { reconstruct } from '../src/reconstruct.js';
 import { buildPlan, parseSelection, trimReport, textSummary, extractUnits } from '../src/plan.js';
@@ -54,7 +54,7 @@ const ROUTE_DOCS = {
   'POST /api/survey': 'bytes in, report out, parsed in the request',
   'POST /api/extract': 'bytes in, selected units with their text out; ?question= is answered by the truth ledger, with its layer, verifier and citations carried, or decided by ARA with standing Memoria beside the specimen and nominated to the provisional layer; ?maxChars= is where the text stops; the answer carries its card — q/a for CODS, question/answer for TRNV — with the authority stamp in options',
   'GET /api/extract?key=': 'the stored answer instead of the bytes, so OCR text reaches extraction',
-  'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; consumer parses via R2 + Queue`,
+  'POST /api/upload': `bytes in (up to ${Math.round(MAX_UPLOAD_BYTES / 1048576)} MiB), 202 queued; diff parses it, reached over the DIFF service binding`,
   'GET /api/result?key=': 'the stored answer for a queued key',
   'GET /api/jobs?prefix=': 'what is in the inbox and how far each job got',
   'POST /api/diff': 'two surveys in (key or text), steps from the closed vocabulary out, with residue and the replay verdict',
@@ -224,25 +224,6 @@ async function sideOf(env, value, fallbackName) {
 }
 
 export default {
-  // Queue consumer: extraction happens here, off the request path, with retries.
-  async queue(batch, env) {
-    for (const message of batch.messages) {
-      const key = message.body?.object?.key ?? message.body?.key;
-      if (!isJob(key)) {
-        message.ack();
-        continue;
-      }
-      try {
-        await processKey(env, key);
-        message.ack();
-      } catch {
-        // A retry is right here: the failure was transient (R2 read, parse blow-up on a
-        // truncated file) and the answer object records the last error either way.
-        message.retry();
-      }
-    }
-  },
-
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
@@ -343,8 +324,28 @@ export default {
         });
       }
 
-      await env.JOBS.send({ key, name, source: 'api' });
-      return json({ ok: true, key, name, sha256: sha, status: 'queued', poll }, 202);
+      // survey-jobs has one consumer and it is diff's, so the work is not produced into a
+      // queue this Worker cannot consume. The bytes go to diff over the DIFF service
+      // binding: diff parses them and writes the answer beside them in the bucket, which
+      // /api/result below reads back by the same content-hash key.
+      if (!env.DIFF) return fail('E_UPSTREAM', 'the DIFF service binding is not configured', 503);
+
+      let handed;
+      try {
+        handed = await env.DIFF.fetch(new Request(`https://diff/api/upload?name=${encodeURIComponent(name)}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/octet-stream' },
+          body: body.data,
+        }));
+      } catch (error) {
+        return fail('E_UPSTREAM', `diff did not accept the upload: ${String((error && error.message) || error)}`, 502);
+      }
+      if (!handed.ok) {
+        const detail = await handed.text().catch(() => '');
+        return fail('E_UPSTREAM', `diff refused the upload (${handed.status}): ${detail.slice(0, 300)}`, 502);
+      }
+
+      return json({ ok: true, key, name, sha256: sha, status: 'queued', poll, parsedBy: 'diff' }, 202);
     }
 
     // Read back what the consumer produced.
