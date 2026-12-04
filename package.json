@@ -8,6 +8,7 @@
     "test:diffops": "node foundry/scripts/checkdiffops.mjs"
   },
   "dependencies": {
+    "@breezystack/lamejs": "^1.2.7",
     "@tesseract.js-data/eng": "^1.0.0",
     "tesseract.js": "^7.0.0",
     "tesseract.js-core": "^7.0.0",

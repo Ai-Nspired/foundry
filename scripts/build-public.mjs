@@ -43,6 +43,11 @@ const VENDOR = [
   ['node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js', 'foundry/vendor/tesseract/core/tesseract-core-simd-lstm.wasm.js'],
   ['node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js', 'foundry/vendor/tesseract/core/tesseract-core-lstm.wasm.js'],
   ['node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'foundry/vendor/tesseract/lang/eng.traineddata.gz'],
+  // LAME, built to JS: the MP3 encoder behind "save A" and "save B". Served from this
+  // origin rather than a CDN for the same reason the OCR is — what you compare stays here.
+  // Qualifies under the LGPL by being served as its own file, with its licence beside it.
+  ['node_modules/@breezystack/lamejs/dist/lamejs.js', 'foundry/vendor/lamejs/lamejs.js'],
+  ['node_modules/@breezystack/lamejs/LICENSE', 'foundry/vendor/lamejs/LICENSE'],
 ];
 
 for (const [from, to] of VENDOR) {

@@ -307,8 +307,8 @@
             <button class="ghost" id="diffcrdbtn" type="button">copy card</button>
             <button class="ghost" id="trnvdfbtn" type="button">to trnv</button>
             <button class="ghost" id="diffHear" type="button" title="one event per step: add is up a fifth, drop down a fifth, relocate up a tone, swap down a tone; left-to-right is the start-to-end of the document">hear the diff</button>
-            <button class="ghost" id="diffWavA" type="button" title="the base side only, at the diff's own timebase — load it on one track and take B on another">save A</button>
-            <button class="ghost" id="diffWavB" type="button" title="the candidate side only, same length and offsets as take A">save B</button>
+            <button class="ghost" id="diffWavA" type="button" title="the base side only, at the diff's own timebase, as a small MP3 — load it on one track and take B on another">save A</button>
+            <button class="ghost" id="diffWavB" type="button" title="the candidate side only, same length and offsets as take A, as a small MP3">save B</button>
             <button class="ghost" id="sndcrdbtn" type="button" title="the sound differential as a card: the mapping, the shared timebase and what each side carries">sound card</button>
           </div>
           <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
@@ -334,7 +334,7 @@
 </div>
 
 <script type="importmap">
-  {"imports": {"unpdf": "./vendor/unpdf/index.mjs", "unpdf/pdfjs": "./vendor/unpdf/pdfjs.mjs"}}
+  {"imports": {"unpdf": "./vendor/unpdf/index.mjs", "unpdf/pdfjs": "./vendor/unpdf/pdfjs.mjs", "lamejs": "./vendor/lamejs/lamejs.js"}}
   </script>
 
   <script type="module">
@@ -1550,7 +1550,7 @@ function pcm16(buffer) {
   return new Uint8Array(bytes.buffer);
 }
 
-async function renderwav(d, side = 'both') {
+async function renderbuffer(d, side = 'both') {
   const plan = hearplan(d, side);
   if (!plan.events.length && !plan.residual) return null;
   const Offline = window.OfflineAudioContext ?? window.webkitOfflineAudioContext;
@@ -1560,7 +1560,48 @@ async function renderwav(d, side = 'both') {
   master.gain.value = 0.2;
   master.connect(ctx.destination);
   schedulehear(ctx, master, plan);
-  return { bytes: pcm16(await ctx.startRendering()), seconds: plan.total, events: plan.events.length };
+  return { buffer: await ctx.startRendering(), plan };
+}
+
+// MP3, because a WAV of two seconds of this is about 350 KB and an MP3 of the same two
+// seconds is about 30 KB — the difference between a file that can be shared and one that
+// cannot. The encoder is LAME built to JS and served from this origin like the rest of the
+// vendor directory: no CDN, no upload, nothing about what you compare leaves the tab.
+async function rendermp3(d, side = 'both') {
+  const rendered = await renderbuffer(d, side);
+  if (!rendered) return null;
+  const { Mp3Encoder } = await import('lamejs');
+  const { buffer, plan } = rendered;
+  const left = buffer.getChannelData(0);
+  const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
+  const encoder = new Mp3Encoder(2, buffer.sampleRate, 128);
+  const chunk = 1152;
+  const lanes = [new Int16Array(chunk), new Int16Array(chunk)];
+  const parts = [];
+  for (let at = 0; at < buffer.length; at += chunk) {
+    const n = Math.min(chunk, buffer.length - at);
+    for (let i = 0; i < n; i += 1) {
+      lanes[0][i] = Math.max(-1, Math.min(1, left[at + i])) * 32767;
+      lanes[1][i] = Math.max(-1, Math.min(1, right[at + i])) * 32767;
+    }
+    const slice = encoder.encodeBuffer(lanes[0].subarray(0, n), lanes[1].subarray(0, n));
+    if (slice.length) parts.push(slice);
+  }
+  const tail = encoder.flush();
+  if (tail.length) parts.push(tail);
+  const bytes = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    bytes.set(part, at);
+    at += part.length;
+  }
+  return { bytes, seconds: plan.total, events: plan.events.length, type: 'audio/mpeg', ext: 'mp3' };
+}
+
+async function renderwav(d, side = 'both') {
+  const rendered = await renderbuffer(d, side);
+  if (!rendered) return null;
+  return { bytes: pcm16(rendered.buffer), seconds: rendered.plan.total, events: rendered.plan.events.length, type: 'audio/wav', ext: 'wav' };
 }
 
 // The sound differential, as a card — the same way a cast and a diff leave here. Cards are how
@@ -1592,11 +1633,18 @@ function sndcrd() {
   };
 }
 
-async function savewav(button, side = 'both') {
+async function savetake(button, side = 'both') {
   if (!lastdf) return;
   const label = button.textContent;
   button.textContent = 'rendering…';
-  const rendered = await renderwav(lastdf.d, side);
+  // MP3 first; a WAV if the encoder cannot load, so the button still produces a file offline.
+  let rendered = null;
+  try {
+    rendered = await rendermp3(lastdf.d, side);
+  } catch (error) {
+    console.warn('mp3 encoder unavailable, saving a wav instead', error);
+  }
+  if (!rendered) rendered = await renderwav(lastdf.d, side);
   if (!rendered) {
     button.textContent = 'nothing to render';
     setTimeout(() => { button.textContent = label; }, 2000);
@@ -1604,8 +1652,8 @@ async function savewav(button, side = 'both') {
   }
   // Aligned pair for the deck: two files, same length, same offsets.
   const take = side === 'a' ? (lastdf.a?.name ?? 'base') : side === 'b' ? (lastdf.b?.name ?? 'candidate') : `${lastdf.a?.name ?? 'base'} - ${lastdf.b?.name ?? 'candidate'}`;
-  const name = `${side === 'both' ? 'diff' : `take ${side}`} ${take}.wav`.replace(/[^\w. \-]+/g, '_');
-  const url = URL.createObjectURL(new Blob([rendered.bytes], { type: 'audio/wav' }));
+  const name = `${side === 'both' ? 'diff' : `take ${side}`} ${take}.${rendered.ext}`.replace(/[^\w. \-]+/g, '_');
+  const url = URL.createObjectURL(new Blob([rendered.bytes], { type: rendered.type }));
   const link = document.createElement('a');
   link.href = url;
   link.download = name;
@@ -1726,8 +1774,8 @@ async function cardcp(button, card) {
 $('castcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, cardcst()));
 $('diffcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, carddf()));
 $('diffHear')?.addEventListener('click', heardiff);
-$('diffWavA')?.addEventListener('click', (event) => savewav(event.currentTarget, 'a'));
-$('diffWavB')?.addEventListener('click', (event) => savewav(event.currentTarget, 'b'));
+$('diffWavA')?.addEventListener('click', (event) => savetake(event.currentTarget, 'a'));
+$('diffWavB')?.addEventListener('click', (event) => savetake(event.currentTarget, 'b'));
 $('sndcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, sndcrd()));
 
 /* -------------------------------------------------------------- trnv hook */
