@@ -309,6 +309,7 @@
             <button class="ghost" id="diffHear" type="button" title="one event per step: add is up a fifth, drop down a fifth, relocate up a tone, swap down a tone; left-to-right is the start-to-end of the document">hear the diff</button>
             <button class="ghost" id="diffWavA" type="button" title="the base side only, at the diff's own timebase — load it on one track and take B on another">save A</button>
             <button class="ghost" id="diffWavB" type="button" title="the candidate side only, same length and offsets as take A">save B</button>
+            <button class="ghost" id="sndcrdbtn" type="button" title="the sound differential as a card: the mapping, the shared timebase and what each side carries">sound card</button>
           </div>
           <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
         </div>
@@ -1514,8 +1515,9 @@ function schedulehear(ctx, master, plan) {
 }
 
 // 16-bit PCM WAV, the plainest container there is. A file is the only form of this that
-// outlives the tab, and the only form another app can take: tapeflow imports an audio file
-// as a take, so a diff saved here can be put on its deck and heard with tape on it.
+// outlives the tab, and the only form another app can take: the turn player (`turnplr`, §5.1
+// off "turn player"; its Worker and storage keys are still the tapeflow ones) takes an audio
+// file in as a track, so a diff saved here is a disc on its fourth-speed-disc wheel.
 function pcm16(buffer) {
   const channels = buffer.numberOfChannels;
   const frames = buffer.length;
@@ -1559,6 +1561,35 @@ async function renderwav(d, side = 'both') {
   master.connect(ctx.destination);
   schedulehear(ctx, master, plan);
   return { bytes: pcm16(await ctx.startRendering()), seconds: plan.total, events: plan.events.length };
+}
+
+// The sound differential, as a card — the same way a cast and a diff leave here. Cards are how
+// this leaves the app and comes back as a link, so the audible form gets one too: what was
+// played, over what timebase, with which events on which side. The audio is the two WAVs; the
+// card is what a receiver can key on without holding the bytes.
+function sndcrd() {
+  const card = carddf();
+  if (!card) return null;
+  const { d, a, b } = lastdf;
+  const base = hearplan(d, 'a');
+  const cand = hearplan(d, 'b');
+  const both = hearplan(d);
+  return {
+    ...card,
+    id: card.id.replace(/^diff-/, 'snd-'),
+    q: `what does the change from ${a.name} to ${b.name} sound like`,
+    a: `${both.events.length} event(s) · ${both.total.toFixed(2)}s each side · base ${base.events.length} · candidate ${cand.events.length}`,
+    held: [...card.held, 'both sides share one timebase: same length, same offsets'],
+    sound: {
+      mapping: 'one event per step; add +7 semitones, drop -7, relocate +2, swap -2; pan is position in the document; keeps are rests',
+      flat: d.proof?.reproduction?.reproduced === false ? '-25 cents, because the transition does not reproduce' : null,
+      takes: [
+        { side: 'a', name: a.name, seconds: base.total, events: base.events.length },
+        { side: 'b', name: b.name, seconds: cand.total, events: cand.events.length },
+      ],
+      residual: { unaccounted: d.residual?.unaccounted ?? null, tailSeconds: both.residual?.dur ?? 0 },
+    },
+  };
 }
 
 async function savewav(button, side = 'both') {
@@ -1697,6 +1728,7 @@ $('diffcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget
 $('diffHear')?.addEventListener('click', heardiff);
 $('diffWavA')?.addEventListener('click', (event) => savewav(event.currentTarget, 'a'));
 $('diffWavB')?.addEventListener('click', (event) => savewav(event.currentTarget, 'b'));
+$('sndcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, sndcrd()));
 
 /* -------------------------------------------------------------- trnv hook */
 
