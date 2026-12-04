@@ -6,7 +6,7 @@
   // `directory` is the built allowlist from scripts/build-public.mjs, never the repo
   // root — that keeps .git, CI config and the reference clone out of the upload by
   // construction rather than by ignore rules.
-  "name": "diff",
+  "name": "foundry",
   "main": "foundry/worker/index.js",
   "compatibility_date": "2026-11-30",
   "compatibility_flags": ["nodejs_compat"],
@@ -21,11 +21,11 @@
       { "name": "TRNV", "type": "service", "service": "trnv", "environment": "production" }
     ]
   },
-  // The address this Worker answers on. Declared here rather than clicked into the
-  // dashboard, so any deploy from this repository keeps it and cannot silently drop it.
-  "routes": [{ "pattern": "diff.nspired.cc", "custom_domain": true }],
-  // Declaring a route switches the workers.dev hostname off unless this is set; it
-  // stayed on before, so it stays on now.
+  // No custom route here on purpose. diff.nspired.cc belongs to the `diff` Worker, not
+  // this one, and declaring it here would take it on the next deploy. This Worker is
+  // answered at its workers.dev address until an address of its own is named; add it as
+  // a `routes` entry only when that hostname exists, so a deploy cannot claim one that is
+  // still somebody else's.
   "workers_dev": true,
   // Memoria: the account's own stored memories, read here as context for a question and
   // never written — a parser does not get to remember. Same namespace ambient curates.
