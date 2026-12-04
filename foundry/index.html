@@ -61,7 +61,8 @@
   .col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
   .panel { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
-  .panel-h { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .panel-h { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .panel-h .count { margin-left: auto; }
   .panel-h h2 { margin: 0; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
   .panel-h .count { font-size: 10px; color: var(--faint); }
   .panel-b { padding: 14px; }
@@ -267,7 +268,7 @@
 
     <div class="col">
       <section class="panel">
-        <div class="panel-h"><h2>cast</h2><span class="count" id="pathLabel">—</span></div>
+        <div class="panel-h"><h2>cast</h2><button class="ghost" id="castcrdbtn" type="button">copy card</button><span class="count" id="pathLabel">—</span></div>
         <div id="out"><p class="empty">No specimen selected. The report appears here.</p></div>
       </section>
 
@@ -298,6 +299,7 @@
           <div class="samples">
             <button class="ghost" id="diffRun" type="button">compare</button>
             <button class="ghost" id="diffSwap" type="button">swap</button>
+            <button class="ghost" id="diffcrdbtn" type="button">copy card</button>
           </div>
           <div id="diffOut"><p class="empty">Load two specimens, then compare.</p></div>
         </div>
@@ -804,6 +806,7 @@ function render() {
 // So the plan shown here is the plan the API would honour for the same tokens, and the
 // JSON can be handed to the next step without re-stating the choice in prose.
 let lastPlan = null;
+let lastdf = null;
 
 function paintSelection() {
   const s = specimens[selected];
@@ -1316,6 +1319,7 @@ async function runDiff() {
 function paintDiff(d, a, b) {
   const box = $('diffOut');
   if (!box) return;
+  lastdf = { d, a, b };
   const counts = d.counts ?? {};
   const steps = d.steps ?? [];
   const reproduced = d.proof?.reproduction?.reproduced;
@@ -1349,6 +1353,95 @@ function paintDiff(d, a, b) {
     ${steps.length > 40 ? `<p class="h">first 40 of ${num(steps.length)} step(s)</p>` : ''}
   `;
 }
+
+/* ----------------------------------------------------------------- cards */
+
+// A card, as CODS carries it. kards stores {id, q, a, provider, decision, sources, related};
+// §4.2 says what the evidence must name, so the cast and the diff fill those facets too: what
+// was inspected, which source, what held, what changed, what was unresolved, what was blocked,
+// what was not attempted, and what needs the operator. A card records inspection; it carries no
+// verdict, so `decision` stays null and belongs to "justice".
+function cardcst() {
+  const s = specimens[selected];
+  const r = s?.report;
+  if (!s || !r) return null;
+  const plan = lastPlan;
+  const pages = r.pdf?.pages ?? [];
+  const held = [];
+  if (r.selftest?.pass) held.push('round-trip pass');
+  if (r.coverage?.pct != null) held.push(`coverage ${r.coverage.pct}%`);
+  if (r.taxonomyVersion) held.push(`taxonomy ${r.taxonomyVersion}`);
+
+  const unresolved = [];
+  if (r.unresolved?.length) unresolved.push(`${r.unresolved.length} name(s) read from outside`);
+  if (r.anonymousCount) unresolved.push(`${r.anonymousCount} unclaimed range(s)`);
+  if (r.truncated?.length) unresolved.push(`${r.truncated.length} element(s) never closed`);
+
+  const blocked = [];
+  if (r.parseError) blocked.push(`parse failed: ${r.parseError.message}`);
+  if (r.binary) blocked.push('binary: there is no text layer to read');
+
+  const notAttempted = [];
+  const blank = pages.filter((p) => !p.chars).length;
+  if (blank) notAttempted.push(`${blank} page(s) with no text layer; OCR was not run`);
+  if (plan?.records?.truncated) notAttempted.push('the plan lists the first ranges only');
+
+  const attention = [];
+  if (pages.some((p) => p.ocrConfidence != null && p.ocrConfidence < 80)) attention.push('OCR text came back under confidence');
+  if (r.pdf?.columns?.multiColumnPages?.length) attention.push('columns interleave; text reads across them');
+
+  return {
+    id: `cast-${String(r.selftest?.inputHash ?? s.name ?? 'unnamed').slice(0, 48)}`,
+    q: `cast ${s.name}`,
+    a: `${r.language ?? 'unknown'} · ${num(r.ranges ?? 0)} ranges · ${r.coverage?.pct ?? '—'}% claimed · round-trip ${r.selftest?.pass ? 'PASS' : 'FAIL'}`,
+    provider: 'foundry',
+    decision: null,
+    sources: [{ name: s.name, bytes: r.bytes ?? null, sha256: r.selftest?.inputHash ?? null }],
+    related: null,
+    inspected: { name: s.name, language: r.language ?? null, bytes: r.bytes ?? null, ranges: r.ranges ?? null, unit: r.tree?.unit ?? null },
+    held,
+    changed: null,
+    unresolved,
+    blocked,
+    notAttempted,
+    attention,
+    taxonomyVersion: r.taxonomyVersion ?? null,
+  };
+}
+
+function carddf() {
+  if (!lastdf) return null;
+  const { d, a, b } = lastdf;
+  const counts = d.counts ?? {};
+  const reproduced = d.proof?.reproduction?.reproduced;
+  return {
+    id: `diff-${String(d.origin?.digest ?? 'unproven').replace(/^sha256:/, '').slice(0, 48)}`,
+    q: `what changed from ${a.name} to ${b.name}`,
+    a: `${num(d.steps?.length ?? 0)} step(s) · replay ${reproduced ? 'reproduces' : 'does not reproduce'}`,
+    provider: 'foundry',
+    decision: null,
+    sources: [{ name: a.name }, { name: b.name }],
+    related: [a.name, b.name],
+    inspected: { base: a.name, candidate: b.name, digest: d.origin?.digest ?? null },
+    held: reproduced ? ['replay reproduces the destination'] : [],
+    changed: Object.entries(counts).filter(([, n]) => n).map(([name, n]) => `${name} ${n}`),
+    unresolved: [],
+    blocked: d.error ? [String(d.error)] : [],
+    notAttempted: [],
+    attention: reproduced ? [] : ['the steps do not reproduce the destination'],
+  };
+}
+
+async function cardcp(button, card) {
+  if (!card) return;
+  await copyText(JSON.stringify(card, null, 2));
+  const label = button.textContent;
+  button.textContent = 'copied';
+  setTimeout(() => { button.textContent = label; }, 1400);
+}
+
+$('castcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, cardcst()));
+$('diffcrdbtn')?.addEventListener('click', (event) => cardcp(event.currentTarget, carddf()));
 
 /* ------------------------------------------------------------- selection bar */
 
