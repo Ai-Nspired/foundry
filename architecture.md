@@ -8,13 +8,14 @@ Paths identified as current refer to the existing repository. Post-rename paths 
 
 Implementation status in THIS repository (measured, not planned):
 
-WEAVE, RIPPLE and DIFF now exist here, under foundry/src/:
+WEAVE, RIPPLE and DIFF now exist here, under lib/diffops/:
 
 - weave.js — the snapshot. Claims are (source, span, content digest); no characters are read.
 - ripple.js — recursive differential analysis over the snapshot tree, closed vocabulary.
-- replay.js — reproduction and irredundance: the proof step.
+- dspps.js — reproduction and irredundance: the proof step (replay, reproduces, irredundance, measured). There is no separate replay module.
 - diffops.js — the door that composes them, and the domain seam.
 - names.js — the ten names, spelled once.
+- canon.js — serialize, digest, fingerprint.
 
 Verified by foundry/scripts/checkdiffops.mjs (run `npm run test:diffops`), including replay
 digest equality and one-step-removal irredundance. /api/diff carries the result beside the flat
