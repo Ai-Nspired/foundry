@@ -1484,19 +1484,27 @@ async function heardiff() {
 // renders it to a file. Keeping it in one place is what makes what you heard and what you
 // saved the same thing rather than two implementations that agree today.
 function schedulehear(ctx, master, plan) {
+  // Pan is where the event sits in the document. It is only placed when there are two channels
+  // to place it between: a rendered take is mono, and a stereo panner into one channel would
+  // only cost level.
+  const spatial = (ctx.destination?.channelCount ?? 2) > 1;
   for (const event of plan.events) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    const pan = ctx.createStereoPanner();
     osc.type = event.kind === 'drop' ? 'triangle' : 'sine';
     osc.frequency.value = event.freq;
-    pan.pan.value = event.pan;
     const start = ctx.currentTime + 0.05 + event.t;
     const peak = Math.min(0.012, event.dur / 3);
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.exponentialRampToValueAtTime(0.9, start + peak);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + event.dur);
-    osc.connect(gain).connect(pan).connect(master);
+    if (spatial) {
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = event.pan;
+      osc.connect(gain).connect(pan).connect(master);
+    } else {
+      osc.connect(gain).connect(master);
+    }
     osc.start(start);
     osc.stop(start + event.dur + 0.02);
   }
@@ -1562,12 +1570,31 @@ async function renderbuffer(d, side = 'both') {
   if (!plan.events.length && !plan.residual) return null;
   const Offline = window.OfflineAudioContext ?? window.webkitOfflineAudioContext;
   if (!Offline) return null;
-  const ctx = new Offline(2, Math.ceil((plan.total + 0.3) * 44100), 44100);
+  // Mono, because these are sine tones in one lane: a second channel would carry the same
+  // signal at double the bytes. And loud enough to sit beside other material in a deck — the
+  // level is set here, once, so both takes of a pair get the same gain rather than each being
+  // normalised to its own peak.
+  const ctx = new Offline(1, Math.ceil((plan.total + 0.3) * 44100), 44100);
   const master = ctx.createGain();
-  master.gain.value = 0.2;
+  master.gain.value = 0.9;
   master.connect(ctx.destination);
   schedulehear(ctx, master, plan);
-  return { buffer: await ctx.startRendering(), plan };
+  const buffer = await ctx.startRendering();
+  // Overlapping events can still add up past full scale; scale the whole buffer down if so,
+  // which keeps the shape of the dynamics instead of clipping the peaks.
+  let peak = 0;
+  for (let c = 0; c < buffer.numberOfChannels; c += 1) {
+    const lane = buffer.getChannelData(c);
+    for (let i = 0; i < lane.length; i += 1) peak = Math.max(peak, Math.abs(lane[i]));
+  }
+  if (peak > 0.98) {
+    const scale = 0.98 / peak;
+    for (let c = 0; c < buffer.numberOfChannels; c += 1) {
+      const lane = buffer.getChannelData(c);
+      for (let i = 0; i < lane.length; i += 1) lane[i] *= scale;
+    }
+  }
+  return { buffer, plan };
 }
 
 // MP3, because a WAV of two seconds of this is about 350 KB and an MP3 of the same two
@@ -1579,19 +1606,17 @@ async function rendermp3(d, side = 'both') {
   if (!rendered) return null;
   const { Mp3Encoder } = await import('lamejs');
   const { buffer, plan } = rendered;
-  const left = buffer.getChannelData(0);
-  const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
-  const encoder = new Mp3Encoder(2, buffer.sampleRate, 128);
+  const lane = buffer.getChannelData(0);
+  // One channel at 64 kbps rather than two at 128: the same tones, half the file. A stereo
+  // encode of a mono source was the expensive part of that 84 KB.
+  const encoder = new Mp3Encoder(1, buffer.sampleRate, 64);
   const chunk = 1152;
-  const lanes = [new Int16Array(chunk), new Int16Array(chunk)];
+  const samples = new Int16Array(chunk);
   const parts = [];
   for (let at = 0; at < buffer.length; at += chunk) {
     const n = Math.min(chunk, buffer.length - at);
-    for (let i = 0; i < n; i += 1) {
-      lanes[0][i] = Math.max(-1, Math.min(1, left[at + i])) * 32767;
-      lanes[1][i] = Math.max(-1, Math.min(1, right[at + i])) * 32767;
-    }
-    const slice = encoder.encodeBuffer(lanes[0].subarray(0, n), lanes[1].subarray(0, n));
+    for (let i = 0; i < n; i += 1) samples[i] = Math.max(-1, Math.min(1, lane[at + i])) * 32767;
+    const slice = encoder.encodeBuffer(samples.subarray(0, n));
     if (slice.length) parts.push(slice);
   }
   const tail = encoder.flush();
@@ -1629,7 +1654,7 @@ function sndcrd() {
     a: `${both.events.length} event(s) · ${both.total.toFixed(2)}s each side · base ${base.events.length} · candidate ${cand.events.length}`,
     held: [...card.held, 'both sides share one timebase: same length, same offsets'],
     sound: {
-      mapping: 'one event per step; add +7 semitones, drop -7, relocate +2, swap -2; pan is position in the document; keeps are rests',
+      mapping: 'one event per step; add +7 semitones, drop -7, relocate +2, swap -2; pan is position in the document, heard in the page and not in the file, which is mono; keeps are rests',
       flat: d.proof?.reproduction?.reproduced === false ? '-25 cents, because the transition does not reproduce' : null,
       takes: [
         { side: 'a', name: a.name, seconds: base.total, events: base.events.length },
