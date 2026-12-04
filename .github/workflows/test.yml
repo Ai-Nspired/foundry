@@ -1,8 +1,8 @@
 name: test
 
 # Every push and every pull request runs the gates. This job holds no secrets and deploys
-# nothing: it decides whether the tree is correct, and `deploy.yml` decides separately
-# whether anything is published, and only when a person asks for it.
+# nothing: it decides whether the tree is correct. Publishing is the Cloudflare build
+# connected to this repository, which runs on a push to main.
 on:
   # Every branch, not just main: work on a branch is where a regression is introduced, and
   # a gate that only runs after it lands is a gate on the wrong commit.
