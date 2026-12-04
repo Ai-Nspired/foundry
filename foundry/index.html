@@ -675,6 +675,7 @@ function render() {
     parts.push('<div class="sect"><p class="empty">Nothing classifiable was found in this file.</p></div>');
   }
 
+  parts.push(`<div class="sect" id="domainsSect"></div>`);
   parts.push(`<div class="sect" id="selSect"></div>`);
 
   parts.push(`<div class="sect" style="display:flex;justify-content:flex-end;padding:10px 16px">
@@ -755,6 +756,7 @@ function paintSelection() {
   const r = s.report;
   const plan = buildPlan(r, s.sel, { taxonomy });
   lastPlan = plan;
+  paintDomains(plan);
   const picked = new Set(plan.units.map((unit) => unit.index));
   const groups = [...new Set(plan.kinds.map((k) => k.group).filter(Boolean))].sort();
 
@@ -984,6 +986,122 @@ async function copyText(value) {
     area.select();
     document.execCommand('copy');
     area.remove();
+  }
+}
+
+/* --------------------------------------------------------------- domains */
+
+// Domain awareness, measured rather than declared: every group this cast put units in,
+// with its share of the file, the kinds inside it and the names that appear under it. A
+// schema written from this knows what a document actually contains before anybody guesses,
+// and `select` narrows extraction to exactly one of those domains.
+function paintDomains(plan) {
+  const box = document.getElementById('domainsSect');
+  if (!box) return;
+  const s = specimens[selected];
+  const r = s?.report ?? {};
+  const byDomain = new Map();
+  for (const k of plan.kinds ?? []) {
+    const domain = k.group ?? 'unclaimed';
+    const entry = byDomain.get(domain) ?? {
+      domain,
+      definition: k.definition ?? (k.group ? taxonomy?.groups?.[k.group] ?? null : null),
+      units: 0,
+      bytes: 0,
+      kinds: [],
+    };
+    entry.units += k.count ?? 0;
+    entry.bytes += k.bytes ?? 0;
+    entry.kinds.push({ kind: k.kind ?? null, count: k.count ?? 0, bytes: k.bytes ?? 0 });
+    byDomain.set(domain, entry);
+  }
+
+  const total = Math.max(1, r.bytes ?? 1);
+  const domains = [...byDomain.values()].sort((a, b) => b.bytes - a.bytes);
+
+  const rows = domains.map((d) => {
+    const share = ((d.bytes / total) * 100).toFixed(1);
+    const kinds = d.kinds.slice(0, 3).map((k) => `${esc(k.kind ?? '—')} ×${num(k.count)}`).join(' · ');
+    const more = d.kinds.length > 3 ? ` +${d.kinds.length - 3}` : '';
+    return `<tr>
+      <td class="kind">${esc(d.domain)}</td>
+      <td class="n">${num(d.units)}</td>
+      <td class="n">${num(d.bytes)}</td>
+      <td class="n">${share}%</td>
+      <td class="h">${kinds}${more}</td>
+      <td class="n"><button class="ghost" data-domain-select="${esc(d.domain)}" type="button">select</button> <button class="ghost" data-domain-fields="${esc(d.domain)}" type="button">fields</button></td>
+    </tr>`;
+  }).join('');
+
+  // decisions-gym's extraction request, filled from what this cast measured — not a shape of
+  // this page's own. state is the text; fields are the domains, kinds and terms the file
+  // actually contains, each as a full instruction because the bench grades a hit as filled,
+  // not correct. Model is the gym's pinned first extractor; pin another and only this changes.
+  const slug = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'unit';
+  const request = (only) => {
+    const list = only ? domains.filter((d) => d.domain === only) : domains;
+    const fields = {};
+    for (const d of list) {
+      fields[slug(d.domain)] = {
+        type: 'list',
+        items: 'text',
+        instructions: `each ${d.domain} unit exactly as written in the state, in the order it appears`,
+      };
+      for (const k of d.kinds) {
+        if (!k.kind) continue;
+        const key = slug(k.kind);
+        if (fields[key]) continue;
+        fields[key] = {
+          type: 'text',
+          instructions: `one ${k.kind} exactly as written in the state, or empty if the state has none`,
+        };
+      }
+    }
+    const terms = [...new Set((r.records ?? [])
+      .filter((rec) => !only || (rec.group ?? 'unclaimed') === only)
+      .map((rec) => rec.name)
+      .filter(Boolean))].slice(0, 40);
+    for (const term of terms) {
+      const key = `term_${slug(term)}`;
+      if (fields[key]) continue;
+      fields[key] = {
+        type: 'text',
+        instructions: `the text of "${term}" exactly as written where the state defines or uses it`,
+      };
+    }
+    return {
+      model: 'scaledown/extract',
+      state: (sourceText(s) ?? '').slice(0, 60000),
+      fields,
+    };
+  };
+
+  box.innerHTML = `<h3>domains <em>— what a schema may assume, measured from this file</em>
+      <span class="g"><button class="ghost" id="domainsCopy" type="button">copy fields</button></span></h3>
+    ${domains.length
+      ? `<table><tr><th>domain</th><th>units</th><th>bytes</th><th>share</th><th>kinds</th><th></th></tr>${rows}</table>`
+      : '<p class="empty">this cast claimed no domains.</p>'}
+    <p class="h">select narrows extraction to one domain; fields copies the bench's extraction request — this file's domains, kinds and terms as fields, state and model included. A hit means filled, not correct.</p>`;
+
+  box.querySelector('#domainsCopy')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    await copyText(JSON.stringify(request(null), null, 2));
+    button.textContent = 'copied';
+    setTimeout(() => { button.textContent = 'copy fields'; }, 1400);
+  });
+  for (const button of box.querySelectorAll('[data-domain-select]')) {
+    button.addEventListener('click', () => {
+      s.sel = { include: [button.dataset.domainSelect], exclude: [] };
+      s.selText = '';
+      paintSelection();
+    });
+  }
+  for (const button of box.querySelectorAll('[data-domain-fields]')) {
+    button.addEventListener('click', async () => {
+      await copyText(JSON.stringify(request(button.dataset.domainFields), null, 2));
+      button.textContent = 'copied';
+      setTimeout(() => { button.textContent = 'fields'; }, 1400);
+    });
   }
 }
 
