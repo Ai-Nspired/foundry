@@ -1,6 +1,6 @@
 {
-  // Assets-first Worker: only /api/* reaches the script, so reading the page or any
-  // static file still costs no Worker invocation. `run_worker_first` is the switch that
+  // Assets-first Worker: only /api/* and the bare root reach the script, so reading the
+  // page or any static file still costs no Worker invocation. `run_worker_first` is the switch that
   // keeps that true instead of routing every asset request through fetch().
   //
   // `directory` is the built allowlist from scripts/build-public.mjs, never the repo
@@ -21,11 +21,10 @@
       { "name": "TRNV", "type": "service", "service": "trnv", "environment": "production" }
     ]
   },
-  // No custom route here on purpose. diff.nspired.cc belongs to the `diff` Worker, not
-  // this one, and declaring it here would take it on the next deploy. This Worker is
-  // answered at its workers.dev address until an address of its own is named; add it as
-  // a `routes` entry only when that hostname exists, so a deploy cannot claim one that is
-  // still somebody else's.
+  // No route here on purpose. This Worker is answered at foundry.ai-n.org, which is a
+  // custom domain attached to it on the account, not a route in this file: a route is a
+  // pattern on a zone and would be taken over by whichever Worker declares it last.
+  // diff.nspired.cc belongs to the `diff` Worker and is not named here for that reason.
   "workers_dev": true,
   // Memoria: the account's own stored memories, read here as context for a question and
   // never written — a parser does not get to remember. Same namespace ambient curates.
@@ -61,6 +60,8 @@
     // auto-trailing-slash is the default; named here because /foundry/ resolving to
     // foundry/index.html depends on it.
     "html_handling": "auto-trailing-slash",
-    "run_worker_first": ["/api/*"]
+    // "/" is named too: the bare root answers with a redirect to the survey page, so it
+    // has to reach the script. Every other asset still skips the Worker entirely.
+    "run_worker_first": ["/api/*", "/"]
   }
 }

@@ -226,6 +226,13 @@ async function sideOf(env, value, fallbackName) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+
+    // The bare root is this Worker's page, not the code-blox playground that happens to
+    // sit at index.html in the same static build. It has to send the caller to
+    // /foundry/ rather than serve that page's bytes from here, because the survey page
+    // imports ./src/* and ./vendor/* relative to itself.
+    if (url.pathname === '/') return Response.redirect(new URL('/foundry/', url).toString(), 302);
+
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
