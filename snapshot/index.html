@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Snapshot — Seal. Verify. Locate.</title>
+<meta name="description" content="Seal a document packet into a SHA-256 manifest, verify received files byte for byte, and locate quoted text by file and line. Everything runs in this tab." />
+<style>
+  :root{
+    --navy:#0b1220; --ink:#111827; --ink-2:#374151; --muted:#6b7280;
+    --blue:#1d4ed8; --blue-2:#2563eb; --blue-soft:#eef4ff;
+    --bg:#f8fafc; --card:#ffffff; --line:#e5e7eb; --line-2:#d7dde6;
+    --green:#12855b; --green-soft:#e8f7f0; --red:#a4161a; --red-soft:#fdecec;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --shadow:0 1px 2px rgba(17,24,39,.06), 0 12px 32px rgba(17,24,39,.08);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15.5px;line-height:1.6;-webkit-font-smoothing:antialiased}
+  h1,h2,h3{margin:0;letter-spacing:-.02em;line-height:1.15;font-weight:700}
+  p{margin:0 0 1em}
+  a{color:inherit}
+  code,pre,.mono{font-family:var(--mono)}
+  .wrap{max-width:1000px;margin:0 auto;padding:0 24px}
+  .btn{display:inline-flex;align-items:center;gap:8px;font:inherit;font-weight:600;font-size:14.5px;text-decoration:none;
+    border-radius:8px;padding:10px 16px;border:1px solid transparent;cursor:pointer;transition:background .15s,border-color .15s}
+  .btn--dark{background:var(--navy);color:#fff}
+  .btn--dark:hover{background:#1b2537}
+  .btn--blue{background:var(--blue-2);color:#fff}
+  .btn--blue:hover{background:var(--blue)}
+  .btn--line{background:#fff;color:var(--ink);border-color:var(--line-2)}
+  .btn--line:hover{border-color:#aab4c4}
+  .btn[disabled]{opacity:.55;cursor:not-allowed}
+
+  nav{position:sticky;top:0;z-index:30;background:rgba(248,250,252,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .navin{max-width:1000px;margin:0 auto;padding:13px 24px;display:flex;align-items:center;gap:22px}
+  .brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:17px;text-decoration:none;letter-spacing:-.02em}
+  .brand svg{width:24px;height:24px;display:block}
+  .navlinks{margin-left:auto;display:flex;align-items:center;gap:22px}
+  .navlinks a{font-size:14px;color:var(--ink-2);text-decoration:none}
+  .navlinks a:hover{color:var(--ink)}
+  @media(max-width:720px){.navlinks a:not(.btn){display:none}}
+
+  header{padding:40px 0 26px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#fbfcfe 0%,var(--bg) 100%)}
+  h1{font-size:clamp(1.9rem,4vw,2.6rem);letter-spacing:-.035em}
+  .lede{margin-top:10px;color:var(--ink-2);max-width:62ch;margin-bottom:0}
+
+  main{padding:26px 0 10px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 2px rgba(17,24,39,.04);margin-bottom:20px}
+  .ph{display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--line)}
+  .ph h2{font-size:16px;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
+  .ph .n{font-family:var(--mono);font-size:12px;font-weight:600;color:var(--blue);background:var(--blue-soft);border-radius:6px;padding:2px 7px}
+  .count{margin-left:auto;font-size:12.5px;color:var(--muted);font-family:var(--mono)}
+  .pb{padding:18px 20px 20px}
+
+  .drop{border:1.5px dashed #cfd7e5;border-radius:10px;padding:26px 18px;text-align:center;color:var(--muted);font-size:13.5px;background:#fbfcfe;transition:border-color .15s,background .15s}
+  .drop.hot{border-color:var(--blue-2);background:var(--blue-soft)}
+  .drop svg{width:26px;height:26px;color:#9aa6b8;margin:0 auto 8px;display:block}
+  .drop b{display:block;color:var(--ink);font-size:14px;margin-bottom:2px;font-weight:600}
+  .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+
+  table{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:14px}
+  th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{font-size:12px;letter-spacing:.03em;text-transform:uppercase;color:var(--muted);font-weight:600;border-bottom-color:var(--line-2)}
+  td.mono{font-family:var(--mono);font-size:12px;color:var(--ink-2)}
+  tbody tr:last-child td{border-bottom:0}
+  .empty{color:var(--muted);font-size:13.5px;margin:12px 0 0}
+
+  .callout{border:1px solid var(--line);border-radius:9px;padding:12px 14px;font-size:13.5px;margin-top:14px;background:#f8fafc}
+  .callout strong{display:block;font-size:13.5px}
+  .callout.ok{border-color:#bfe6d6;background:var(--green-soft)}
+  .callout.ok strong{color:var(--green)}
+  .callout.bad{border-color:#f6cccc;background:var(--red-soft)}
+  .callout.bad strong{color:var(--red)}
+  .callout.warn{border-color:#f3e3b8;background:#fdf8e9}
+  .callout.warn strong{color:#8a5a00}
+
+  pre.manifest{margin:14px 0 0;padding:14px;border:1px solid var(--line);border-radius:9px;background:#0b1220;color:#dbe4f5;
+    font-size:12px;line-height:1.55;max-height:360px;overflow:auto;white-space:pre;tab-size:2}
+  .field{display:grid;gap:6px;margin-top:6px}
+  .field label{font-size:12.5px;font-weight:600;color:var(--ink-2);letter-spacing:.01em}
+  input[type=text],textarea{font:inherit;font-size:14px;padding:10px 12px;border:1px solid var(--line-2);border-radius:8px;background:#fff;width:100%}
+  textarea{font-family:var(--mono);font-size:12.5px;min-height:110px;resize:vertical}
+  input[type=text]:focus,textarea:focus{outline:2px solid #bfd3ff;outline-offset:1px;border-color:var(--blue-2)}
+  .hint{font-size:12.5px;color:var(--muted);margin:6px 0 0}
+  mark{background:#fff1a8;color:inherit;padding:0 1px;border-radius:2px}
+  .tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:5px;padding:2px 6px}
+  .tag.ok{color:var(--green);background:var(--green-soft)}
+  .tag.bad{color:var(--red);background:var(--red-soft)}
+  .tag.skip{color:var(--muted);background:#f1f3f7}
+
+  footer{border-top:1px solid var(--line);background:#fff;margin-top:26px}
+  .foot{max-width:1000px;margin:0 auto;padding:18px 24px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+  .footlinks{display:flex;gap:20px;margin-left:auto}
+  .footlinks a{text-decoration:none}
+  .footlinks a:hover{color:var(--ink)}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="navin">
+    <a class="brand" href="../snapshot.html">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M11 4H6a2 2 0 0 0-2 2v5M21 4h5a2 2 0 0 1 2 2v5M11 28H6a2 2 0 0 1-2-2v-5M21 28h5a2 2 0 0 0 2-2v-5" fill="none" stroke="#111827" stroke-width="2.2" stroke-linecap="round"/><rect x="13" y="10" width="11" height="11" rx="2" fill="none" stroke="#2563eb" stroke-width="2.2"/><path d="M16.5 21.5 L23 15" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round"/></svg>
+      Snapshot
+    </a>
+    <div class="navlinks">
+      <a href="#seal">Seal</a>
+      <a href="#verify">Verify</a>
+      <a href="#locate">Locate</a>
+      <a class="btn btn--dark" href="../snapshot.html">Product</a>
+    </div>
+  </div>
+</nav>
+
+<header>
+  <div class="wrap">
+    <h1>Check a packet</h1>
+    <p class="lede">Load the files once, then seal them into a manifest, verify received files against one, or locate a quote. Every byte is read here, in this tab; nothing is uploaded and no account is needed.</p>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="panel" id="packet">
+    <div class="ph"><h2><span class="n">01</span> The packet</h2><span class="count" id="packetCount">no files</span></div>
+    <div class="pb">
+      <div class="drop" id="drop">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+        <b>Drop files here or choose them</b>
+        <span>Hashes are computed as each file arrives.</span>
+        <div class="row">
+          <button class="btn btn--blue" type="button" id="pickFiles">Choose files</button>
+          <button class="btn btn--line" type="button" id="pickFolder">Choose a folder</button>
+          <button class="btn btn--line" type="button" id="clearPacket">Clear</button>
+        </div>
+        <input type="file" id="fileInput" multiple hidden />
+        <input type="file" id="dirInput" webkitdirectory multiple hidden />
+      </div>
+      <div id="packetOut"><p class="empty">No files in the packet yet.</p></div>
+    </div>
+  </section>
+
+  <section class="panel" id="seal">
+    <div class="ph"><h2><span class="n">02</span> Seal</h2><span class="count" id="sealCount">—</span></div>
+    <div class="pb">
+      <p class="hint" style="margin-top:0">One SHA-256 per file, plus one digest over the list, so the manifest has a single value to hand over. Send the manifest with the files, or keep it and check what comes back.</p>
+      <div class="row" style="justify-content:flex-start">
+        <button class="btn btn--dark" type="button" id="sealRun">Seal the packet</button>
+        <button class="btn btn--line" type="button" id="sealSave" disabled>Save manifest</button>
+        <button class="btn btn--line" type="button" id="sealCopy" disabled>Copy manifest</button>
+      </div>
+      <div id="sealOut"><p class="empty">Nothing sealed yet.</p></div>
+    </div>
+  </section>
+
+  <section class="panel" id="verify">
+    <div class="ph"><h2><span class="n">03</span> Verify</h2><span class="count" id="verifyCount">—</span></div>
+    <div class="pb">
+      <p class="hint" style="margin-top:0">Compared byte for byte against a manifest: the file's own SHA-256, and the digest over the manifest's list, so a manifest that was edited after sealing is caught too.</p>
+      <div class="field">
+        <label for="manifestText">Manifest (paste it, or drop snapshot-manifest.json into the packet above)</label>
+        <textarea id="manifestText" spellcheck="false" placeholder='{"format":"snapshot-manifest", …}'></textarea>
+      </div>
+      <p class="hint">With the field empty, the manifest in the packet is used; failing that, the one sealed above in this session.</p>
+      <div class="row" style="justify-content:flex-start">
+        <button class="btn btn--dark" type="button" id="verifyRun">Verify the packet</button>
+      </div>
+      <div id="verifyOut"><p class="empty">Nothing verified yet.</p></div>
+    </div>
+  </section>
+
+  <section class="panel" id="locate">
+    <div class="ph"><h2><span class="n">04</span> Locate</h2><span class="count" id="locateCount">—</span></div>
+    <div class="pb">
+      <p class="hint" style="margin-top:0">Finds a quote in every file in the packet that is UTF-8 text, and names the file, the line and the column. A PDF or a Word document is a container, not text: it is reported as not searched here rather than guessed at.</p>
+      <div class="field">
+        <label for="quote">Text to find</label>
+        <input type="text" id="quote" spellcheck="false" placeholder="e.g. indemnity" />
+      </div>
+      <div class="row" style="justify-content:flex-start">
+        <button class="btn btn--dark" type="button" id="locateRun">Locate</button>
+      </div>
+      <div id="locateOut"><p class="empty">Nothing located yet.</p></div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="foot">
+    <span>snapshot · seal, verify, locate</span>
+    <div class="footlinks">
+      <a href="../snapshot.html">Product</a>
+      <a href="#packet">Top</a>
+    </div>
+    <span class="mono" style="margin-left:auto">nothing leaves this page</span>
+  </div>
+</footer>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+
+// The packet is the set of files loaded here. Bytes are kept because locate needs the text and
+// verify needs to hash what arrived, not what the manifest says arrived.
+const state = { packet: [], manifest: null, manifestName: null, sealed: null };
+
+const hex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const digest = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes));
+const digestText = async (text) => digest(new TextEncoder().encode(text));
+
+// The same canonical form the cards use: keys sorted, arrays in order. The digest only means
+// something to a reader who can rebuild these exact bytes.
+const canon = (value) => {
+  if (Array.isArray(value)) return `[${value.map(canon).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canon(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+};
+
+const kib = (bytes) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`);
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const short = (sha) => `${sha.slice(0, 12)}…${sha.slice(-6)}`;
+
+function note(target, html) {
+  const box = $(target);
+  if (box) box.innerHTML = `<p class="empty">${html}</p>`;
+}
+
+function callout(kind, headline, body = '') {
+  return `<div class="callout ${kind}"><strong>${esc(headline)}</strong>${body}</div>`;
+}
+
+/* ------------------------------------------------------------------ packet */
+
+function paintPacket() {
+  const box = $('packetOut');
+  const count = $('packetCount');
+  if (count) count.textContent = state.packet.length ? `${state.packet.length} file${state.packet.length === 1 ? '' : 's'}` : 'no files';
+  if (!box) return;
+  if (!state.packet.length) {
+    box.innerHTML = '<p class="empty">No files in the packet yet.</p>';
+    return;
+  }
+  const rows = state.packet.map((file) => `<tr>
+      <td>${esc(file.path)}</td>
+      <td class="mono">${kib(file.size)}</td>
+      <td class="mono" title="${esc(file.sha)}">${esc(short(file.sha))}</td>
+    </tr>`).join('');
+  box.innerHTML = `<table>
+      <thead><tr><th>file</th><th>size</th><th>sha-256</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>${state.manifest ? `<p class="hint">A manifest is in the packet: <span class="mono">${esc(state.manifestName)}</span>. It is held apart from the files it describes.</p>` : ''}`;
+}
+
+async function addFiles(list) {
+  const incoming = [...list].filter(Boolean);
+  if (!incoming.length) return;
+  for (const file of incoming) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const path = (file.webkitRelativePath || file.name || 'file').replace(/^\/+/, '');
+    // A manifest arriving with the packet is kept as the manifest, not hashed as one more file:
+    // it cannot describe itself, so counting it would make every verify fail.
+    if (/\.json$/i.test(path)) {
+      try {
+        const parsed = JSON.parse(new TextDecoder().decode(bytes));
+        if (parsed && parsed.format === 'snapshot-manifest' && Array.isArray(parsed.files)) {
+          state.manifest = parsed;
+          state.manifestName = path;
+          continue;
+        }
+      } catch {
+        // Not a manifest; it is just a json file in the packet.
+      }
+    }
+    const at = state.packet.findIndex((held) => held.path === path);
+    const entry = { path, size: bytes.length, bytes, sha: await digest(bytes) };
+    if (at === -1) state.packet.push(entry);
+    else state.packet[at] = entry;
+  }
+  paintPacket();
+}
+
+$('pickFiles')?.addEventListener('click', () => $('fileInput')?.click());
+$('pickFolder')?.addEventListener('click', () => $('dirInput')?.click());
+$('fileInput')?.addEventListener('change', async (event) => { await addFiles(event.target.files); event.target.value = ''; });
+$('dirInput')?.addEventListener('change', async (event) => { await addFiles(event.target.files); event.target.value = ''; });
+$('clearPacket')?.addEventListener('click', () => {
+  state.packet = [];
+  state.manifest = null;
+  state.manifestName = null;
+  state.sealed = null;
+  paintPacket();
+  note('sealOut', 'Nothing sealed yet.');
+  note('verifyOut', 'Nothing verified yet.');
+  note('locateOut', 'Nothing located yet.');
+  if ($('sealCount')) $('sealCount').textContent = '—';
+  if ($('verifyCount')) $('verifyCount').textContent = '—';
+  if ($('locateCount')) $('locateCount').textContent = '—';
+  $('sealSave')?.setAttribute('disabled', '');
+  $('sealCopy')?.setAttribute('disabled', '');
+});
+
+const drop = $('drop');
+drop?.addEventListener('dragover', (event) => { event.preventDefault(); drop.classList.add('hot'); });
+drop?.addEventListener('dragleave', () => drop.classList.remove('hot'));
+drop?.addEventListener('drop', async (event) => {
+  event.preventDefault();
+  drop.classList.remove('hot');
+  await addFiles(event.dataTransfer?.files ?? []);
+});
+
+/* -------------------------------------------------------------------- seal */
+
+async function seal() {
+  if (!state.packet.length) {
+    note('sealOut', 'no files in the packet yet — there is nothing to seal.');
+    return;
+  }
+  const files = [...state.packet]
+    .sort((a, b) => (a.path < b.path ? -1 : 1))
+    .map((file) => ({ path: file.path, bytes: file.size, sha256: file.sha }));
+  const manifest = {
+    format: 'snapshot-manifest',
+    version: 1,
+    tool: 'snapshot',
+    created: new Date().toISOString(),
+    digest: 'SHA-256 of each file’s bytes, lowercase hex',
+    packet: `sha256:${await digestText(canon(files))}`,
+    files,
+  };
+  state.sealed = manifest;
+  const text = JSON.stringify(manifest, null, 2);
+  $('sealOut').innerHTML = `<pre class="manifest">${esc(text)}</pre>`;
+  $('sealSave')?.removeAttribute('disabled');
+  $('sealCopy')?.removeAttribute('disabled');
+  if ($('sealCount')) $('sealCount').textContent = `${files.length} sealed`;
+}
+
+$('sealRun')?.addEventListener('click', seal);
+
+$('sealSave')?.addEventListener('click', () => {
+  if (!state.sealed) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(state.sealed, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'snapshot-manifest.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+});
+
+$('sealCopy')?.addEventListener('click', async (event) => {
+  if (!state.sealed) return;
+  const button = event.currentTarget;
+  const label = button.textContent;
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(state.sealed, null, 2));
+    button.textContent = 'copied';
+  } catch {
+    button.textContent = 'copy refused';
+  }
+  setTimeout(() => { button.textContent = label; }, 1500);
+});
+
+/* ------------------------------------------------------------------ verify */
+
+async function verify() {
+  const typed = $('manifestText')?.value.trim() ?? '';
+  let manifest = null;
+  let source = '';
+  if (typed) {
+    try {
+      manifest = JSON.parse(typed);
+      source = 'the pasted manifest';
+    } catch {
+      note('verifyOut', 'the pasted manifest is not JSON.');
+      return;
+    }
+  } else if (state.manifest) {
+    manifest = state.manifest;
+    source = `the manifest in the packet (${state.manifestName})`;
+  } else if (state.sealed) {
+    manifest = state.sealed;
+    source = 'the manifest sealed above in this session';
+  } else {
+    note('verifyOut', 'no manifest yet — seal a packet, paste a manifest, or drop one into the packet.');
+    return;
+  }
+  if (!manifest || manifest.format !== 'snapshot-manifest' || !Array.isArray(manifest.files)) {
+    note('verifyOut', 'that is not a snapshot manifest.');
+    return;
+  }
+  if (!state.packet.length) {
+    note('verifyOut', 'no files in the packet yet — a manifest can only be checked against files.');
+    return;
+  }
+  if ($('verifyCount')) $('verifyCount').textContent = 'comparing…';
+
+  const have = new Map(state.packet.map((file) => [file.path, file]));
+  const wanted = new Map();
+  const rows = [];
+  for (const entry of manifest.files) {
+    const path = String(entry.path ?? '');
+    wanted.set(path, entry);
+    const file = have.get(path);
+    if (!file) {
+      rows.push({ path, state: 'missing', detail: 'listed in the manifest, not in the packet' });
+    } else if (file.sha === entry.sha256 && file.size === entry.bytes) {
+      rows.push({ path, state: 'match', detail: 'byte-identical' });
+    } else if (file.sha !== entry.sha256) {
+      rows.push({ path, state: 'changed', detail: `${kib(entry.bytes ?? 0)} → ${kib(file.size)}; ${short(entry.sha256 ?? '')} → ${short(file.sha)}` });
+    } else {
+      rows.push({ path, state: 'changed', detail: `same bytes, different length: ${entry.bytes} → ${file.size}` });
+    }
+  }
+  for (const file of state.packet) {
+    if (!wanted.has(file.path)) rows.push({ path: file.path, state: 'extra', detail: 'in the packet, not in the manifest' });
+  }
+
+  // The list is hashed as well, so a manifest whose entries were edited after sealing is caught
+  // even when every file it now names is present.
+  const recomputed = `sha256:${await digestText(canon(manifest.files.map((entry) => ({ path: String(entry.path ?? ''), bytes: entry.bytes, sha256: entry.sha256 }))))}`;
+  const listIntact = manifest.packet ? recomputed === manifest.packet : null;
+
+  const bad = rows.filter((row) => row.state === 'changed' || row.state === 'missing');
+  const tag = (kind) => `<span class="tag ${kind === 'match' ? 'ok' : kind === 'extra' ? 'skip' : 'bad'}">${kind}</span>`;
+  const table = `<table>
+      <thead><tr><th>file</th><th>verdict</th><th>detail</th></tr></thead>
+      <tbody>${rows.map((row) => `<tr><td>${esc(row.path)}</td><td>${tag(row.state)}</td><td class="mono">${esc(row.detail)}</td></tr>`).join('')}</tbody>
+    </table>`;
+
+  let verdict;
+  if (!bad.length) verdict = callout('ok', 'All files match the manifest', `${state.packet.length} file(s) compared against ${esc(source)}, SHA-256, byte for byte.`);
+  else verdict = callout('bad', `${bad.length} file(s) do not match the manifest`, bad.map((row) => esc(row.path)).join(', '));
+
+  const list = listIntact === null
+    ? callout('warn', 'the manifest carries no digest over its own list', 'Each file was still checked, but an edited manifest cannot be told from the original.')
+    : listIntact
+      ? callout('ok', 'the manifest is intact', `Its own list hashes to ${esc(String(manifest.packet).slice(0, 20))}…, the value it carries.`)
+      : callout('bad', 'the manifest itself changed', `Its list hashes to ${esc(recomputed)} but it claims ${esc(String(manifest.packet))}.`);
+
+  $('verifyOut').innerHTML = verdict + list + table;
+  if ($('verifyCount')) $('verifyCount').textContent = `${rows.length} compared`;
+}
+
+$('verifyRun')?.addEventListener('click', verify);
+
+/* ------------------------------------------------------------------ locate */
+
+async function locate() {
+  const quote = $('quote')?.value ?? '';
+  if (!quote) {
+    note('locateOut', 'type the text to find.');
+    return;
+  }
+  if (!state.packet.length) {
+    note('locateOut', 'no files in the packet yet — there is nothing to search.');
+    return;
+  }
+  const needle = quote.toLowerCase();
+  const hits = [];
+  const skipped = [];
+  let files = 0;
+
+  for (const file of state.packet) {
+    let text;
+    try {
+      // fatal: true, so a file that is not UTF-8 text is named as such instead of being read
+      // through replacement characters and searched with false confidence.
+      text = new TextDecoder('utf-8', { fatal: true }).decode(file.bytes);
+    } catch {
+      skipped.push({ path: file.path, why: 'not UTF-8 text' });
+      continue;
+    }
+    files += 1;
+    const haystack = text.toLowerCase();
+    let at = haystack.indexOf(needle);
+    if (at === -1) continue;
+    while (at !== -1 && hits.filter((hit) => hit.path === file.path).length < 40) {
+      const before = text.slice(0, at);
+      const line = before.split('\n').length;
+      const column = at - before.lastIndexOf('\n');
+      const lineStart = before.lastIndexOf('\n') + 1;
+      const lineEnd = text.indexOf('\n', at);
+      const source = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
+      const from = at - lineStart;
+      const marked = `${esc(source.slice(0, from))}<mark>${esc(source.slice(from, from + quote.length))}</mark>${esc(source.slice(from + quote.length))}`;
+      hits.push({ path: file.path, line, column, marked });
+      at = haystack.indexOf(needle, at + needle.length);
+    }
+  }
+
+  if ($('locateCount')) $('locateCount').textContent = `${hits.length} hit${hits.length === 1 ? '' : 's'}`;
+
+  const found = hits.length
+    ? `<table>
+        <thead><tr><th>file</th><th>at</th><th>line</th></tr></thead>
+        <tbody>${hits.map((hit) => `<tr>
+          <td>${esc(hit.path)}</td>
+          <td class="mono">line ${hit.line}, column ${hit.column}</td>
+          <td class="mono">${hit.marked}</td>
+        </tr>`).join('')}</tbody>
+      </table>`
+    : `<p class="empty">Nothing in the packet contains that text.</p>`;
+
+  const skipnote = skipped.length
+    ? callout('warn', `${skipped.length} file(s) were not searched`, skipped.map((file) => `${esc(file.path)} — ${esc(file.why)}`).join('<br>'))
+    : '';
+
+  $('locateOut').innerHTML = `<p class="hint" style="margin-top:12px">Searched ${files} of ${state.packet.length} file(s) as text, case-insensitively.</p>` + found + skipnote;
+}
+
+$('locateRun')?.addEventListener('click', locate);
+$('quote')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') locate(); });
+
+paintPacket();
+</script>
